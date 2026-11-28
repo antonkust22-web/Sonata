@@ -1,3 +1,14 @@
+import sys, time, traceback
+def _crash_hook(t, v, tb):
+    err = "".join(traceback.format_exception(t, v, tb))
+    print(err, flush=True)
+    try:
+        open("/app/data/crash.txt", "w").write(err)
+    except Exception:
+        pass
+    time.sleep(3600)   # контейнер остаётся живым, терминал заработает
+sys.excepthook = _crash_hook
+
 import sys
 import subprocess
 
