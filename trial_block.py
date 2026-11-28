@@ -938,7 +938,7 @@ def _build_view_text(user_id, db_data, selected_os, selected_app, expiry_seconds
         tail = "Нажмите кнопку ниже, чтобы добавить подписку в приложение 👇"
 
     return (
-        "✨ <b>Ваша подписка</b>\n\n"
+        "🚀 <b>Подключение</b>\n\n"
         f"<b>{status}</b>\n\n"
         "<blockquote>"
         f"⭐ <b>Тариф:</b> {tariff}\n"
