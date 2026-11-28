@@ -76,6 +76,43 @@ SPEC = {
 }
 KEYS = set(SPEC) | {"friends", "handshake"}
 
+# ------------------------------------------------------------------------------------------
+# ВСТРОЕННЫЕ ПРИВЯЗКИ (по номеру стикера из /emoji_map). Живут в коде, поэтому не пропадают при
+# перезапуске, пересборке и пропаже файла с привязками. Ключ — обычный эмодзи или ключ из SPEC.
+# Команда /emoji_bind переопределяет любую из них. Если набор переставят местами — поправьте номера.
+# ------------------------------------------------------------------------------------------
+DEFAULT_BINDS = {
+    # ключи (точные правила для текста и кнопок)
+    "wave": 1, "connect": 4, "link": 12, "qr": 19, "globe": 23, "whitelist": 23,
+    # 01 приветствие
+    "👋": 1,
+    # 02 щит: статусы и защита
+    "🛡": 2, "🔒": 2, "🔐": 2, "👁": 2,
+    # 04 кнопка питания: «Подключиться»
+    "📲": 4,
+    # 12 ссылка
+    "🔗": 12,
+    # 17 «круг»: ожидание / активно
+    "⏳": 17, "🟢": 17,
+    # 13 искры: тариф и бонусы
+    "⭐": 13, "🌟": 13,
+    # 19 QR / устройства
+    "🖼": 19, "🔳": 19,
+    # 22 планшет с заметками
+    "📝": 22, "📄": 22, "🗒": 22,
+    # 23 планета: белые списки, сервера, сайт
+    "🖥": 23, "💻": 23, "🌍": 23, "🌐": 23, "🌎": 23, "🌏": 23,
+    # 25 жёлтое рукопожатие: партнёрка, деньги
+    "💼": 25, "💰": 25,
+}
+
+
+def _all_binds():
+    """Встроенные привязки + ручные (ручные главнее)."""
+    out = {(k if k in KEYS else _norm(k)): v for k, v in DEFAULT_BINDS.items()}
+    out.update(BINDS)
+    return out
+
 
 def _norm(ch):
     return (ch or "").replace("\ufe0f", "").strip()
@@ -215,7 +252,7 @@ def _rebuild():
     IDS = pick_ids(pairs)
     by_idx = {i: cid for i, _, cid in ROWS}
     over = {}
-    for key, num in BINDS.items():
+    for key, num in _all_binds().items():
         cid = by_idx.get(num - 1)
         if not cid:
             continue
@@ -462,6 +499,34 @@ async def reload_pack(bot):
     return len(IDS)
 
 
+def convert_html(text):
+    """Для любых других модулей (в т.ч. эндпоинтов, через которые идут сообщения сайта): HTML-текст -> с премиум-эмодзи."""
+    return decorate_text(text) if (ENABLED and IDS and isinstance(text, str)) else text
+
+
+def convert_markup(markup):
+    """Для reply_markup в виде dict (inline_keyboard): заменяет ведущий эмодзи на icon_custom_emoji_id. Возвращает новый dict."""
+    if not (ENABLED and IDS) or not isinstance(markup, dict):
+        return markup
+    rows = []
+    for row in markup.get("inline_keyboard", []):
+        new_row = []
+        for b in row:
+            b = dict(b)
+            if not b.get("icon_custom_emoji_id"):
+                r = decorate_button_text(b.get("text", ""))
+                if r:
+                    b["text"], b["icon_custom_emoji_id"] = r
+            new_row.append(b)
+        rows.append(new_row)
+    return {**markup, "inline_keyboard": rows}
+
+
+def get_map():
+    """Таблица для сайта: {"emoji": {эмодзи: id}, "keys": {ключ: id}}. Всегда актуальна после перезапуска/правки набора."""
+    return {"emoji": dict(GEN), "keys": dict(IDS)}
+
+
 def _is_admin(message):
     return _ADMIN is not None and message.from_user and message.from_user.id == _ADMIN
 
@@ -477,8 +542,12 @@ async def _cmd_map(message):
         used.setdefault(v, []).append(k)
     lines = [f"<b>Набор {PACK_NAME}</b>: {len(ROWS)} шт. | {'✅ включено' if ENABLED else '⏸ выключено'}\n"
              "№ · стикер · привязан к ключу\n"]
+    nums = {}
+    for k, n in _all_binds().items():
+        nums.setdefault(n - 1, []).append(k)
     for i, ch, cid in ROWS:
-        lines.append(f'{i + 1:02d} <tg-emoji emoji-id="{cid}">{ch or "•"}</tg-emoji> ({ch or "—"}) → <b>{", ".join(used.get(cid, ["—"]))}</b>')
+        tags = list(dict.fromkeys(used.get(cid, []) + nums.get(i, [])))
+        lines.append(f'{i + 1:02d} <tg-emoji emoji-id="{cid}">{ch or "•"}</tg-emoji> → <b>{" ".join(tags) if tags else "— НЕ ИСПОЛЬЗУЕТСЯ"}</b>')
     if BINDS:
         lines.append("\n<b>Ручные привязки:</b> " + ", ".join(f"{k}→{v}" for k, v in BINDS.items()))
     missing = [k for k in sorted(KEYS) if k not in IDS]
@@ -544,7 +613,10 @@ async def _cmd_unbind(message):
     raw = parts[1]
     key = raw.lower() if raw.lower() in KEYS else _norm(raw)
     if BINDS.pop(key, None) is None:
-        await message.answer("Такой привязки нет.")
+        if key in _all_binds():
+            await message.answer("Это встроенная привязка (в коде). Чтобы поменять — назначьте другой номер: /emoji_bind эмодзи номер.")
+        else:
+            await message.answer("Такой привязки нет.")
         return
     _save_binds()
     _rebuild()
