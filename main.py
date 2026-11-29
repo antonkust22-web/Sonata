@@ -1464,7 +1464,7 @@ SERVERS = _ServerList([
     {
         "id": "ru_bridge_1",
         "paid": True,                      # Обход №1 — оплачен
-        "panel_url": "https://78.17.96.45:2053",
+        "panel_url": "https://78.17.101.204:2053",
         "base_path": "/sStN4TwNhzf4dBS4PI",
         "version": "3x-ui",
         "flow": "",
@@ -1477,7 +1477,7 @@ SERVERS = _ServerList([
         "pbk": "Dfr_ZiYS76nGhCyu3OpWJPYqwr4An2e5qwKG_5KwixA",
         "sid": "2c87d277",
         "sni": "s.microsoft.com",
-        "country_flag": "🇮🇪",
+        "country_flag": "🇫🇮",
         "country_name": "Обход №1"
     }
 ])
