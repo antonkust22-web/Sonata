@@ -77,6 +77,27 @@ import ads_tracker
 import domain_manager_block
 
 
+
+
+import logging
+import aiohttp
+
+async def log_my_ip():
+    """Пишет исходящий IP бота в лог. Вызывать один раз при старте."""
+    for url in ("https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"):
+        try:
+            async with aiohttp.ClientSession() as s:
+                async with s.get(url, timeout=aiohttp.ClientTimeout(total=5)) as r:
+                    ip = (await r.text()).strip()
+                    logging.info(f"[MY_IP] Исходящий IP бота: {ip}")
+                    return ip
+        except Exception as e:
+            logging.warning(f"[MY_IP] {url} не ответил: {type(e).__name__}")
+    logging.error("[MY_IP] Не удалось определить IP")
+    return None
+    
+    
+
 class PromoStates(StatesGroup):
     waiting_for_promo = State()  # Состояние ожидания текста промокода
 
