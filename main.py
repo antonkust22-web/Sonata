@@ -8879,7 +8879,7 @@ async def main():
     asyncio.create_task(scheduler(bot))
     asyncio.create_task(device_limit_watchdog())
     asyncio.create_task(miniapp_resync_loop())
-
+    asyncio.create_task(log_my_ip())
     logging.info("Диспетчер: запускаю polling")
     try:
         await dp.start_polling(bot, allowed_updates=tg_widgets.allowed_updates(dp))
