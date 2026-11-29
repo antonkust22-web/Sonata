@@ -1483,7 +1483,7 @@ SERVERS = _ServerList([
     {
         "id": "ge_1",
         "paid": True,                     
-        "panel_url": "https://89.125.154.154:36979",
+        "panel_url": "https://89.125.154.154:2053",
         "base_path": "/eO21UOYWjz6Tf5ntDA",
         "version": "3x-ui",
         "flow": "xtls-rprx-vision",
