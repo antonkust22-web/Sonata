@@ -1523,77 +1523,203 @@ SERVERS = _ServerList([
 load_server_flags()
 
 
+"""
+Исправленная get_vpn_config_clean для Sonata VPN.
+
+Что изменено:
+  * check_server(): быстрая TCP-проверка + понятная причина сбоя одной строкой в логе.
+  * Упавший сервер запоминается на DOWN_TTL секунд и пропускается без повторных логов.
+  * Лишний "фейковый" GET перед list убран (он дублировал запрос).
+  * Короткий таймаут на подключение (connect=4), общий 10с.
+  * Ответы панели проверяются: HTTP-статус, JSON, поле success.
+    Если клиента создать не удалось, битая ссылка пользователю не отдаётся.
+  * Сетевые ошибки логируются одной строкой, полный traceback только для настоящих багов.
+  * Порт и название ссылки берутся из SERVERS ("link_port", "remark"),
+    а при их отсутствии работает прежняя логика по id сервера.
+
+Нужно, чтобы в модуле уже были SERVERS и остальные ваши импорты.
+Функцию check_server и блок констант вставь выше get_vpn_config_clean.
+"""
+import asyncio
+import errno
+import json
+import logging
+import secrets
+import socket
+import time
+import urllib.parse
+import uuid
+from urllib.parse import quote, urlparse
+
+import aiohttp
+
+# ---------------- Настройки проверки ----------------
+DOWN_TTL = 60            # сколько секунд не трогать упавший сервер
+CONNECT_TIMEOUT = 4      # таймаут TCP-проверки и подключения aiohttp
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10, connect=CONNECT_TIMEOUT)
+
+_DOWN = {}               # id сервера -> (время, причина)
+
+
+def _mark_down(srv_id, reason):
+    _DOWN[srv_id] = (time.time(), reason)
+
+
+async def check_server(srv, timeout=CONNECT_TIMEOUT):
+    """Возвращает (True, "") если порт панели доступен, иначе (False, причина).
+    Упавший сервер кэшируется на DOWN_TTL секунд, чтобы не спамить логи."""
+    sid = srv["id"]
+    cached = _DOWN.get(sid)
+    if cached and time.time() - cached[0] < DOWN_TTL:
+        return False, cached[1]  # молча, без повторного лога
+
+    u = urlparse(srv["panel_url"])
+    host = u.hostname
+    port = u.port or (443 if u.scheme == "https" else 80)
+
+    try:
+        _, w = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+        w.close()
+        try:
+            await w.wait_closed()
+        except Exception:
+            pass
+        _DOWN.pop(sid, None)
+        return True, ""
+    except asyncio.TimeoutError:
+        reason = f"таймаут {timeout}с: порт {port} не отвечает (файрвол / бан IP / сервер выключен)"
+    except ConnectionRefusedError:
+        reason = f"отказ в соединении: на порту {port} ничего не слушает (панель остановлена или другой порт)"
+    except socket.gaierror:
+        reason = f"DNS: не удалось найти хост {host}"
+    except OSError as e:
+        if e.errno == errno.ENETUNREACH:
+            reason = "сеть недоступна (проблема сети у бота или Docker)"
+        elif e.errno == errno.EHOSTUNREACH:
+            reason = "нет маршрута до хоста (сервер выключен или IP не тот)"
+        elif e.errno == errno.ECONNRESET:
+            reason = "соединение сброшено сервером (вероятно, бан IP)"
+        else:
+            reason = f"сетевая ошибка: {e}"
+    except Exception as e:
+        reason = f"{type(e).__name__}: {e}"
+
+    _mark_down(sid, reason)
+    logging.warning(f"[{sid}] {srv.get('country_name', '')} недоступен: {reason}. Пропускаю на {DOWN_TTL}с")
+    return False, reason
+
+
+# ---------------- Вспомогательные функции ----------------
+def _base_url(srv):
+    panel_url = srv["panel_url"].rstrip("/")
+    base_path = (srv.get("base_path") or "").strip("/")
+    return f"{panel_url}/{base_path}" if base_path else panel_url
+
+
+def _api_ok(text):
+    """True, если ответ панели это JSON с success=true."""
+    try:
+        return bool(json.loads(text).get("success"))
+    except Exception:
+        return False
+
+
+def _parse_json(srv_id, what, status, text):
+    """Разбирает JSON-ответ. При проблеме пишет понятную причину и возвращает None."""
+    if status != 200:
+        logging.error(f"[{srv_id}] {what}: HTTP={status}, ответ='{text[:150]}'")
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        logging.error(
+            f"[{srv_id}] {what}: ответ не JSON (неверная схема http/https, путь или токен?): '{text[:150]}'"
+        )
+        return None
+
+
+async def _request(session, method, url, headers, **kw):
+    async with session.request(method, url, headers=headers, timeout=REQUEST_TIMEOUT, **kw) as resp:
+        return resp.status, await resp.text()
+
+
 # ---------------- Конфиг пользователя ----------------
 async def get_vpn_config_clean(user_id, username=""):
     vless_links = []
     final_expiry_time_ms = 0
 
-    active_servers = list(SERVERS)          # только оплаченные
+    active_servers = list(SERVERS)  # только оплаченные
     if not active_servers:
         logging.warning("[SERVERS] Нет ни одного оплаченного сервера — конфиг не собран")
         return vless_links, final_expiry_time_ms
 
-    # КРИТИЧЕСКИ ВАЖНО: jar автоматически сохраняет куки панели для последующих POST-запросов
     jar = aiohttp.CookieJar(unsafe=True)
     connector = aiohttp.TCPConnector(ssl=False)
 
     async with aiohttp.ClientSession(connector=connector, cookie_jar=jar) as session:
         for srv in active_servers:
+            srv_id = srv["id"]
             try:
-                token_raw = srv.get("api_token", "")
-                has_token = bool(token_raw and token_raw.strip())
+                # --- 0. БЫСТРАЯ ПРОВЕРКА ДОСТУПНОСТИ ---
+                ok, _reason = await check_server(srv)
+                if not ok:
+                    continue
+
+                token_raw = (srv.get("api_token") or "").strip()
+                has_token = bool(token_raw)
+                use_token = srv.get("version") == "3x-ui" or has_token
 
                 srv_flow = srv.get("flow", "")
                 current_fp = srv.get("fp", "chrome")
-
                 email_for_panel = f"{srv['country_flag']}_{srv['country_name']}_#{user_id}".replace(" ", "_")
-
-                panel_url = srv['panel_url'].rstrip('/')
-                base_path = srv['base_path'].strip('/')
-                base_url = f"{panel_url}/{base_path}" if base_path else panel_url
-
+                base_url = _base_url(srv)
                 headers = {"Accept": "application/json"}
-                logging.info(f"[ЛОГ ПОДКЛЮЧЕНИЯ] Начало обработки сервера {srv['id']} ({srv['country_name']}). Версия: {srv.get('version')}")
 
-                # --- 1. АВТОРИЗАЦИЯ И ОБХОД ЗАЩИТЫ КУК ---
-                if srv.get("version") == "3x-ui" or has_token:
-                    headers["Authorization"] = f"Bearer {token_raw.strip()}"
+                logging.info(f"[{srv_id}] обработка ({srv['country_name']}), версия: {srv.get('version')}")
 
-                    # ОБХОД ЗАЩИТЫ: фейковый GET, чтобы панель прописала куку сессии '3x-ui' в jar
-                    init_url = f"{base_url.rstrip('/')}/panel/api/inbounds/list/"
-                    async with session.get(init_url, headers=headers, timeout=10) as resp:
-                        await resp.text()
-                else:
-                    # Старая авторизация x-ui по логину/паролю
-                    login_url = f"{base_url.rstrip('/')}/login"
-                    login_data = {"username": srv['panel_user'], "password": srv['panel_password']}
-                    async with session.post(login_url, data=login_data, timeout=10) as resp:
-                        await resp.text()
-                        cookie_header = resp.headers.get("Set-Cookie")
-                        if cookie_header:
-                            headers["Cookie"] = cookie_header
-
-                # --- 2. ПОЛУЧЕНИЕ ДАННЫХ ИНБАУНДА ---
-                if srv.get("version") == "3x-ui" or has_token:
-                    get_url = f"{base_url.rstrip('/')}/panel/api/inbounds/list/"
-                    async with session.get(get_url, headers=headers, timeout=10) as resp:
-                        resp_text = await resp.text()
-                        res_json = json.loads(resp_text)
-
-                    inbound_obj = next((i for i in res_json.get("obj", []) if i.get("id") == srv['inbound_id']), None)
-                    if not inbound_obj:
-                        logging.error(f"[ЛОГ ОШИБКИ] Инбаунд с ID {srv['inbound_id']} не найден на {srv['id']}!")
+                # --- 1. АВТОРИЗАЦИЯ ---
+                if use_token:
+                    if not has_token:
+                        logging.error(f"[{srv_id}] версия 3x-ui, но api_token пустой — пропускаю")
                         continue
+                    headers["Authorization"] = f"Bearer {token_raw}"
                 else:
-                    get_url = f"{base_url.rstrip('/')}/panel/api/inbounds/get/{srv['inbound_id']}"
-                    async with session.get(get_url, headers=headers, timeout=10) as resp:
-                        resp_text = await resp.text()
-                        res_json = json.loads(resp_text)
+                    # Старая панель x-ui: логин/пароль, куки сохраняет jar
+                    status, text = await _request(
+                        session, "POST", f"{base_url}/login",
+                        headers, data={"username": srv["panel_user"], "password": srv["panel_password"]},
+                    )
+                    if status != 200 or not _api_ok(text):
+                        logging.error(f"[{srv_id}] логин не удался: HTTP={status}, ответ='{text[:150]}'")
+                        continue
+
+                # --- 2. ПОЛУЧЕНИЕ ИНБАУНДА ---
+                if use_token:
+                    status, text = await _request(session, "GET", f"{base_url}/panel/api/inbounds/list/", headers)
+                    res_json = _parse_json(srv_id, "inbounds/list", status, text)
+                    if res_json is None:
+                        continue
+                    inbound_obj = next(
+                        (i for i in (res_json.get("obj") or []) if i.get("id") == srv["inbound_id"]), None
+                    )
+                else:
+                    status, text = await _request(
+                        session, "GET", f"{base_url}/panel/api/inbounds/get/{srv['inbound_id']}", headers
+                    )
+                    res_json = _parse_json(srv_id, "inbounds/get", status, text)
+                    if res_json is None:
+                        continue
                     inbound_obj = res_json.get("obj")
+
+                if not inbound_obj:
+                    logging.error(f"[{srv_id}] инбаунд с ID {srv['inbound_id']} не найден")
+                    continue
 
                 # Разбор настроек
                 raw_settings = inbound_obj.get("settings")
-                settings = raw_settings if isinstance(raw_settings, dict) else (json.loads(raw_settings) if raw_settings else {})
+                settings = raw_settings if isinstance(raw_settings, dict) else (
+                    json.loads(raw_settings) if raw_settings else {}
+                )
                 clients = settings.get("clients", [])
 
                 current_client = None
@@ -1613,12 +1739,10 @@ async def get_vpn_config_clean(user_id, username=""):
                 if not client_uuid:
                     client_uuid = str(uuid.uuid4())
                     sub_id = secrets.token_hex(16)
-                    logging.info(f"[ЛОГ КЛИЕНТА] {srv['id']}: пользователь {user_id} не найден, создаю (UUID {client_uuid})")
+                    logging.info(f"[{srv_id}] пользователь {user_id} не найден, создаю (UUID {client_uuid})")
 
-                    if srv.get("version") == "3x-ui" or has_token:
-                        add_url = f"{panel_url}/{base_path}/panel/api/clients/add" if base_path else f"{panel_url}/panel/api/clients/add"
-                        headers["Content-Type"] = "application/json; charset=utf-8"
-
+                    if use_token:
+                        h = dict(headers, **{"Content-Type": "application/json; charset=utf-8"})
                         payload = {
                             "client": {
                                 "email": email_for_panel,
@@ -1630,16 +1754,15 @@ async def get_vpn_config_clean(user_id, username=""):
                                 "enable": True,
                                 "id": client_uuid,
                                 "flow": srv_flow,
-                                "subId": sub_id
+                                "subId": sub_id,
                             },
-                            "inboundIds": [int(srv['inbound_id'])]
+                            "inboundIds": [int(srv["inbound_id"])],
                         }
-
-                        async with session.post(add_url, headers=headers, json=payload, timeout=10) as r:
-                            add_resp = await r.text()
-                            logging.info(f"[ЛОГ КЛИЕНТА] {srv['id']} /clients/add: HTTP={r.status}, ответ='{add_resp[:200]}'")
+                        status, add_resp = await _request(
+                            session, "POST", f"{base_url}/panel/api/clients/add", h, json=payload
+                        )
                     else:
-                        # Старая панель x-ui (urlencoded форма)
+                        h = dict(headers, **{"Content-Type": "application/x-www-form-urlencoded"})
                         client_payload = {
                             "id": client_uuid,
                             "email": email_for_panel,
@@ -1649,27 +1772,29 @@ async def get_vpn_config_clean(user_id, username=""):
                             "tgId": user_id,
                             "subId": sub_id,
                             "alterId": 0,
-                            "flow": srv_flow
+                            "flow": srv_flow,
                         }
-                        add_url = f"{base_url.rstrip('/')}/panel/api/inbounds/addClient"
-                        headers["Content-Type"] = "application/x-www-form-urlencoded"
-                        client_data = {
-                            "id": str(srv['inbound_id']),
-                            "settings": json.dumps({"clients": [client_payload]}, ensure_ascii=False)
-                        }
-                        async with session.post(add_url, headers=headers, data=client_data, timeout=10) as r:
-                            add_resp = await r.text()
-                            logging.info(f"[ЛОГ КЛИЕНТА] {srv['id']} addClient: HTTP={r.status}, ответ='{add_resp[:200]}'")
+                        status, add_resp = await _request(
+                            session, "POST", f"{base_url}/panel/api/inbounds/addClient", h,
+                            data={
+                                "id": str(srv["inbound_id"]),
+                                "settings": json.dumps({"clients": [client_payload]}, ensure_ascii=False),
+                            },
+                        )
+
+                    logging.info(f"[{srv_id}] add client: HTTP={status}, ответ='{add_resp[:200]}'")
+                    if status != 200 or not _api_ok(add_resp):
+                        # Клиента нет на панели, ссылка была бы нерабочей
+                        logging.error(f"[{srv_id}] клиент не создан, ссылку не выдаю")
+                        continue
 
                 else:
-                    # Пользователь НАЙДЕН — обновляем его параметры
+                    # Пользователь найден — обновляем параметры
                     expiry_time_ms = current_client.get("expiryTime", 0)
 
-                    if srv.get("version") == "3x-ui" or has_token:
+                    if use_token:
+                        h = dict(headers, **{"Content-Type": "application/json; charset=utf-8"})
                         email_in_url = urllib.parse.quote(email_for_panel, safe="")
-                        update_url = f"{base_url}/panel/api/clients/update/{email_in_url}"
-                        headers["Content-Type"] = "application/json; charset=utf-8"
-
                         payload = {
                             "client": {
                                 "email": email_for_panel,
@@ -1681,16 +1806,15 @@ async def get_vpn_config_clean(user_id, username=""):
                                 "enable": bool(current_client.get("enable", True)),
                                 "id": client_uuid,
                                 "flow": srv_flow,
-                                "subId": current_client.get("subId", secrets.token_hex(16))
+                                "subId": current_client.get("subId") or secrets.token_hex(16),
                             },
-                            "inboundIds": [int(srv['inbound_id'])]
+                            "inboundIds": [int(srv["inbound_id"])],
                         }
-
-                        async with session.post(update_url, headers=headers, json=payload, timeout=10) as r:
-                            update_resp = await r.text()
-                            logging.info(f"[ЛОГ КЛИЕНТА] {srv['id']} /clients/update: HTTP={r.status}, ответ='{update_resp[:200]}'")
+                        status, upd_resp = await _request(
+                            session, "POST", f"{base_url}/panel/api/clients/update/{email_in_url}", h, json=payload
+                        )
                     else:
-                        # Старая панель x-ui
+                        h = dict(headers, **{"Content-Type": "application/x-www-form-urlencoded"})
                         client_payload = {
                             "id": client_uuid,
                             "email": email_for_panel,
@@ -1699,19 +1823,23 @@ async def get_vpn_config_clean(user_id, username=""):
                             "expiryTime": int(expiry_time_ms),
                             "enable": bool(current_client.get("enable", True)),
                             "tgId": user_id,
-                            "subId": current_client.get("subId", secrets.token_hex(16)),
+                            "subId": current_client.get("subId") or secrets.token_hex(16),
                             "alterId": 0,
-                            "flow": srv_flow
+                            "flow": srv_flow,
                         }
-                        update_url = f"{base_url.rstrip('/')}/panel/api/inbounds/updateClient/{client_uuid}"
-                        headers["Content-Type"] = "application/x-www-form-urlencoded"
-                        client_data = {
-                            "id": str(srv['inbound_id']),
-                            "settings": json.dumps({"clients": [client_payload]}, ensure_ascii=False)
-                        }
-                        async with session.post(update_url, headers=headers, data=client_data, timeout=10) as r:
-                            update_resp = await r.text()
-                            logging.info(f"[ЛОГ КЛИЕНТА] {srv['id']} updateClient: HTTP={r.status}, ответ='{update_resp[:200]}'")
+                        status, upd_resp = await _request(
+                            session, "POST", f"{base_url}/panel/api/inbounds/updateClient/{client_uuid}", h,
+                            data={
+                                "id": str(srv["inbound_id"]),
+                                "settings": json.dumps({"clients": [client_payload]}, ensure_ascii=False),
+                            },
+                        )
+
+                    if status != 200 or not _api_ok(upd_resp):
+                        # Клиент уже существует, ссылка рабочая, поэтому только предупреждаем
+                        logging.warning(f"[{srv_id}] update client: HTTP={status}, ответ='{upd_resp[:200]}'")
+                    else:
+                        logging.info(f"[{srv_id}] update client: OK")
 
                 expiry_time_ms = current_client.get("expiryTime", 0) if current_client else 0
                 if expiry_time_ms > 0:
@@ -1724,27 +1852,26 @@ async def get_vpn_config_clean(user_id, username=""):
                 pbk = reality_settings.get("publicKey", srv.get("pbk", ""))
 
                 short_ids = reality_settings.get("shortIds", [])
-                if isinstance(short_ids, list) and short_ids:
-                    sid = short_ids[0]
-                else:
-                    sid = srv.get("sid", "")
+                sid = short_ids[0] if isinstance(short_ids, list) and short_ids else srv.get("sid", "")
 
                 server_names = reality_settings.get("serverNames", [])
-                if isinstance(server_names, list) and server_names:
-                    sni = server_names[0]
-                else:
-                    sni = srv.get("sni", "google.com")
+                sni = server_names[0] if isinstance(server_names, list) and server_names else srv.get("sni", "google.com")
 
-                if srv["id"] == "ru_bridge_1":
-                    my_port = 443
-                else:
-                    my_port = port if port else inbound_obj.get("port", 443)
+                # Порт: из SERVERS["link_port"], иначе прежняя логика по id, иначе порт инбаунда
+                my_port = (
+                    srv.get("link_port")
+                    or (443 if srv_id == "ru_bridge_1" else None)
+                    or port
+                    or 443
+                )
 
-                if srv["id"] in ["fi_1", "ru_bridge_1"]:
-                    remark = f"{srv['country_flag']} {srv['country_name']}"
-                else:
-                    remark = f"{srv['country_flag']}{srv['country_name']}"
-
+                # Название: из SERVERS["remark"], иначе прежняя логика
+                remark = srv.get("remark")
+                if not remark:
+                    if srv_id in ("fi_1", "ru_bridge_1"):
+                        remark = f"{srv['country_flag']} {srv['country_name']}"
+                    else:
+                        remark = f"{srv['country_flag']}{srv['country_name']}"
                 safe_remark = quote(remark)
 
                 config_link = (
@@ -1754,8 +1881,13 @@ async def get_vpn_config_clean(user_id, username=""):
                 )
                 vless_links.append(config_link)
 
+            except (aiohttp.ClientConnectionError, asyncio.TimeoutError) as e:
+                # Сетевой сбой: одна строка вместо traceback, сервер пропускается на DOWN_TTL
+                logging.warning(f"[{srv_id}] ошибка связи с панелью: {type(e).__name__}: {e}")
+                _mark_down(srv_id, f"{type(e).__name__}")
+                continue
             except Exception as e:
-                logging.error(f"Ошибка сервера {srv['id']}: {e}", exc_info=True)
+                logging.error(f"[{srv_id}] ошибка обработки сервера: {e}", exc_info=True)
                 continue
 
     return vless_links, final_expiry_time_ms
