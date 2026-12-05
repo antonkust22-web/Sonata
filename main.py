@@ -1443,105 +1443,7 @@ def get_active_servers() -> list:
 
 # ---------------- СПИСОК СЕРВЕРОВ ----------------
 # "paid": True — оплачен, False — не оплачен (пропускается везде)
-SERVERS = _ServerList([
-    {
-        "id": "fi_1",
-        "paid": False,                     # Финляндия — не оплачена
-        "panel_url": "http://78.17.11.14:2053",
-        "base_path": "/xD2SJTfdphAmQqisoB",
-        "version": "old",
-        "flow": "",                        # Старая панель без flow
-        "fp": "chrome",
-        "api_token": "",
-        "panel_user": "Asad",
-        "panel_password": "Lodka120259",
-        "inbound_id": 1,
-        "my_ip": "78.17.11.14",
-        "pbk": "GMs90LvYkQoeBfFcvbFxvSOqV9BCGleUliZueyNrZQ0",
-        "sid": "d35e733e16c7a4d0",
-        "sni": "www.amd.com",
-        "country_flag": "🇫🇮",
-        "country_name": "Финляндия"
-    },
-    {
-        "id": "de_1",
-        "paid": True,                     
-        "panel_url": "https://89.125.84.11:27734",
-        "base_path": "/EacVxpJxjeLXA96Hry",
-        "version": "3x-ui",
-        "flow": "xtls-rprx-vision",
-        "fp": "chrome",
-        "api_token": "jPwQemS9Xuuuut22zbzZtdNfB8vfmJHokE2F05jR9bXIIphm",
-        "panel_user": "Soul",
-        "panel_password": "Lodka1321",
-        "inbound_id": 1,
-        "my_ip": "89.125.84.11",
-        "pbk": "8H83ln8m4JQuqsIVybWBRg3kDNXP_NTF2u3Su4puejo",
-        "sid": "845a",
-        "sni": "cloudflare.com",
-        "country_flag": "🇵🇱",
-        "country_name": "Польша"
-    },
-    {
-        "id": "fr_1",
-        "paid": True,                     
-        "panel_url": "https://163.5.97.104:27795",
-        "base_path": "/25chFuNzXU9RWEMFoZ",
-        "version": "3x-ui",
-        "flow": "xtls-rprx-vision",
-        "fp": "qq",
-        "api_token": "7SIe16UGHoIUZsTyq8VDcKKMLk3kRJQlP9ONDcZnEZiiaTbJ",
-        "panel_user": "Soul",
-        "panel_password": "1321",
-        "inbound_id": 1,
-        "my_ip": "163.5.97.104",
-        "pbk": "XEKIcwVDp4qm_KWOvB8_7l5ctabfFBo7k4Up92ANfGY",
-        "sid": "d0fa1908",
-        "sni": "cloudflare.com",
-        "country_flag": "🇫🇷",
-        "country_name": "Франция"
-    },
-    {
-        "id": "ge_1",
-        "paid": True,                     
-        "panel_url": "https://163.5.97.104:28053",
-        "base_path": "/eO21UOYWjz6Tf5ntDA",
-        "version": "3x-ui",
-        "flow": "xtls-rprx-vision",
-        "fp": "chrome",
-        "api_token": "S02Y8YAczxYQxTgQuAzeenxnqOUiCV8cCBkrHkjUov4qBhCp",
-        "panel_user": "Kadin",
-        "panel_password": "5420",
-        "inbound_id": 1,
-        "my_ip": "89.125.154.154",
-        "pbk": "5T7_OZSnZhNKT2h8ajJNBQxGXNldJkEjDkK7slrGNgA",
-        "sid": "d863",
-        "sni": "cloudflare.com",
-        "country_flag": "🇩🇪",
-        "country_name": "Германия"
-    },
-    {
-        "id": "ru_bridge_1",
-        "paid": True,                      # Обход №1 — оплачен
-        "panel_url": "https://78.17.101.204:2053",
-        "base_path": "/sStN4TwNhzf4dBS4PI",
-        "version": "3x-ui",
-        "flow": "",
-        "fp": "chrome",
-        "api_token": "fFMIwjUzDNtJI1ikFUOytdMmSCdRxtd140fgbId9VYECioyH",
-        "panel_user": "Asad",
-        "panel_password": "5420",
-        "inbound_id": 1,
-        "my_ip": "78.17.101.204",
-        "pbk": "Dfr_ZiYS76nGhCyu3OpWJPYqwr4An2e5qwKG_5KwixA",
-        "sid": "2c87d277",
-        "sni": "s.microsoft.com",
-        "country_flag": "🇫🇮",
-        "country_name": "Финляндия"
-    }
-])
 
-load_server_flags()
 
 
 """
@@ -1664,6 +1566,138 @@ async def _request(session, method, url, headers, **kw):
         return resp.status, await resp.text()
 
 
+
+
+
+
+
+SERVERS = _ServerList([
+    {
+        "id": "fi_1",
+        "paid": False,                     # Финляндия — не оплачена
+        "transport": "tcp",
+        "panel_url": "http://78.17.11.14:2053",
+        "base_path": "/xD2SJTfdphAmQqisoB",
+        "version": "old",
+        "flow": "",
+        "fp": "chrome",
+        "api_token": "",
+        "panel_user": "Asad",
+        "panel_password": "Lodka120259",
+        "inbound_id": 1,
+        "my_ip": "78.17.11.14",
+        "pbk": "GMs90LvYkQoeBfFcvbFxvSOqV9BCGleUliZueyNrZQ0",
+        "sid": "d35e733e16c7a4d0",
+        "sni": "www.amd.com",
+        "country_flag": "🇫🇮",
+        "country_name": "Финляндия"
+    },
+    {
+        "id": "de_1",
+        "paid": True,
+        "transport": "xhttp",
+        "panel_url": "https://89.125.84.11:27734",
+        "base_path": "/EacVxpJxjeLXA96Hry",
+        "version": "3x-ui",
+        "flow": "",
+        "fp": "chrome",
+        "api_token": "jPwQemS9Xuuuut22zbzZtdNfB8vfmJHokE2F05jR9bXIIphm",
+        "panel_user": "Soul",
+        "panel_password": "Lodka1321",
+        "inbound_id": 2,
+        "my_ip": "89.125.84.11",
+        "link_port": 8443,
+        "pbk": "Q6-5qkT72sgRMDEIFMD43lxBnT077lqiasMaRZqHv2Y",
+        "sid": "d4",
+        "sni": "cloudflare.com",
+        "xhttp_path": "/api/v1/stream",
+        "xhttp_mode": "auto",
+        "xhttp_extra": "%257B%250A%2520%2520%2522mode%2522%2520:%2520%2522auto%2522,%250A%2520%2520%2522xPaddingBytes%2522%2520:%2520%2522100-1000%2522%250A%257D",
+        "xhttp_spx": "/39458635b0e486f",
+        "country_flag": "🇵🇱",
+        "country_name": "Польша"
+    },
+    {
+        "id": "fr_1",
+        "paid": True,
+        "transport": "xhttp",
+        "panel_url": "https://163.5.97.104:27795",
+        "base_path": "/25chFuNzXU9RWEMFoZ",
+        "version": "3x-ui",
+        "flow": "",
+        "fp": "firefox",
+        "api_token": "7SIe16UGHoIUZsTyq8VDcKKMLk3kRJQlP9ONDcZnEZiiaTbJ",
+        "panel_user": "Soul",
+        "panel_password": "1321",
+        "inbound_id": 2,
+        "my_ip": "163.5.97.104",
+        "link_port": 8443,
+        "pbk": "Gj25vQ2Hfz1RuIufZs0vHc5ZdMlupf2pXZ86c6iCu1g",
+        "sid": "1d096fcc59",
+        "sni": "cloudflare.com",
+        "xhttp_path": "/api/v1/stream",
+        "xhttp_mode": "auto",
+        "xhttp_extra": "%257B%250A%2520%2520%2522mode%2522%2520:%2520%2522auto%2522,%250A%2520%2520%2522xPaddingBytes%2522%2520:%2520%2522100-1000%2522%250A%257D",
+        "xhttp_spx": "/3f4e3114573305c",
+        "country_flag": "🇫🇷",
+        "country_name": "Франция"
+    },
+    {
+        "id": "ge_1",
+        "paid": True,
+        "transport": "xhttp",
+        # вход в панель Германии идёт по IP/порту Франции — так надо, не менять
+        "panel_url": "https://163.5.97.104:28053",
+        "base_path": "/eO21UOYWjz6Tf5ntDA",
+        "version": "3x-ui",
+        "flow": "",
+        "fp": "chrome",
+        "api_token": "S02Y8YAczxYQxTgQuAzeenxnqOUiCV8cCBkrHkjUov4qBhCp",
+        "panel_user": "Kadin",
+        "panel_password": "5420",
+        "inbound_id": 2,
+        "my_ip": "89.125.154.154",
+        "link_port": 52436,
+        "pbk": "sTsAMndi36JgUXtG__br9wRDJBI_NqEDjLigSexJAF4",
+        "sid": "a7f06214a6",
+        "sni": "cloudflare.com",
+        "xhttp_path": "/api/v1/stream",
+        "xhttp_mode": "auto",
+        "xhttp_extra": "%257B%250A%2520%2520%2522mode%2522%2520:%2520%2522auto%2522,%250A%2520%2520%2522xPaddingBytes%2522%2520:%2520%2522100-1000%2522%250A%257D",
+        "xhttp_spx": "/a226368d14c4973",
+        "country_flag": "🇩🇪",
+        "country_name": "Германия"
+    },
+    {
+        "id": "ru_bridge_1",
+        "paid": True,
+        "transport": "xhttp",
+        "panel_url": "https://78.17.101.204:2053",
+        "base_path": "/sStN4TwNhzf4dBS4PI",
+        "version": "3x-ui",
+        "flow": "",
+        "fp": "chrome",
+        "api_token": "fFMIwjUzDNtJI1ikFUOytdMmSCdRxtd140fgbId9VYECioyH",
+        "panel_user": "Asad",
+        "panel_password": "5420",
+        "inbound_id": 2,
+        "my_ip": "78.17.101.204",
+        "link_port": 443,
+        "pbk": "m8u6fCZZUaKZC95NnCIhVxRTjljkwOiwa8FfXDjfOwI",
+        "sid": "4dfa",
+        "sni": "google.com",
+        "xhttp_path": "/stream",
+        "xhttp_mode": "auto",
+        "xhttp_extra": "%257B%250A%2520%2520%2522mode%2522%2520:%2520%2522auto%2522,%250A%2520%2520%2522xPaddingBytes%2522%2520:%2520%2522100-1000%2522%250A%257D",
+        "xhttp_spx": "/2eda6bf291f6db7",
+        "country_flag": "🇫🇮",
+        "country_name": "Финляндия"
+    }
+])
+
+load_server_flags()
+
+
 # ---------------- Конфиг пользователя ----------------
 async def get_vpn_config_clean(user_id, username=""):
     vless_links = []
@@ -1686,17 +1720,22 @@ async def get_vpn_config_clean(user_id, username=""):
                 if not ok:
                     continue
 
+                transport = (srv.get("transport") or "tcp").lower()   # "tcp" или "xhttp"
+                is_xhttp = transport == "xhttp"
+
                 token_raw = (srv.get("api_token") or "").strip()
                 has_token = bool(token_raw)
                 use_token = srv.get("version") == "3x-ui" or has_token
 
                 srv_flow = srv.get("flow", "")
+                if is_xhttp:
+                    srv_flow = ""   # у xhttp flow не используется
                 current_fp = srv.get("fp", "chrome")
                 email_for_panel = f"{srv['country_flag']}_{srv['country_name']}_#{user_id}".replace(" ", "_")
                 base_url = _base_url(srv)
                 headers = {"Accept": "application/json"}
 
-                logging.info(f"[{srv_id}] обработка ({srv['country_name']}), версия: {srv.get('version')}")
+                logging.info(f"[{srv_id}] обработка ({srv['country_name']}), версия: {srv.get('version')}, транспорт: {transport}")
 
                 # --- 1. АВТОРИЗАЦИЯ ---
                 if use_token:
@@ -1705,7 +1744,6 @@ async def get_vpn_config_clean(user_id, username=""):
                         continue
                     headers["Authorization"] = f"Bearer {token_raw}"
                 else:
-                    # Старая панель x-ui: логин/пароль, куки сохраняет jar
                     status, text = await _request(
                         session, "POST", f"{base_url}/login",
                         headers, data={"username": srv["panel_user"], "password": srv["panel_password"]},
@@ -1736,7 +1774,6 @@ async def get_vpn_config_clean(user_id, username=""):
                     logging.error(f"[{srv_id}] инбаунд с ID {srv['inbound_id']} не найден")
                     continue
 
-                # Разбор настроек
                 raw_settings = inbound_obj.get("settings")
                 settings = raw_settings if isinstance(raw_settings, dict) else (
                     json.loads(raw_settings) if raw_settings else {}
@@ -1753,7 +1790,8 @@ async def get_vpn_config_clean(user_id, username=""):
                 raw_stream = inbound_obj.get("streamSettings")
                 stream_settings = json.loads(raw_stream) if isinstance(raw_stream, str) else (raw_stream or {})
 
-                if not srv_flow and "xtls-rprx-vision" in str(raw_stream):
+                # flow vision подхватываем только для tcp
+                if not is_xhttp and not srv_flow and "xtls-rprx-vision" in str(raw_stream):
                     srv_flow = "xtls-rprx-vision"
 
                 # --- 3. ДОБАВЛЕНИЕ ИЛИ ОБНОВЛЕНИЕ КЛИЕНТА ---
@@ -1805,12 +1843,10 @@ async def get_vpn_config_clean(user_id, username=""):
 
                     logging.info(f"[{srv_id}] add client: HTTP={status}, ответ='{add_resp[:200]}'")
                     if status != 200 or not _api_ok(add_resp):
-                        # Клиента нет на панели, ссылка была бы нерабочей
                         logging.error(f"[{srv_id}] клиент не создан, ссылку не выдаю")
                         continue
 
                 else:
-                    # Пользователь найден — обновляем параметры
                     expiry_time_ms = current_client.get("expiryTime", 0)
 
                     if use_token:
@@ -1857,7 +1893,6 @@ async def get_vpn_config_clean(user_id, username=""):
                         )
 
                     if status != 200 or not _api_ok(upd_resp):
-                        # Клиент уже существует, ссылка рабочая, поэтому только предупреждаем
                         logging.warning(f"[{srv_id}] update client: HTTP={status}, ответ='{upd_resp[:200]}'")
                     else:
                         logging.info(f"[{srv_id}] update client: OK")
@@ -1866,7 +1901,7 @@ async def get_vpn_config_clean(user_id, username=""):
                 if expiry_time_ms > 0:
                     final_expiry_time_ms = expiry_time_ms
 
-                # --- 4. ГЕНЕРАЦИЯ VLESS+REALITY ССЫЛКИ ---
+                # --- 4. ГЕНЕРАЦИЯ ССЫЛКИ ---
                 port = inbound_obj.get("port")
                 reality_settings = stream_settings.get("realitySettings", {})
 
@@ -1878,7 +1913,7 @@ async def get_vpn_config_clean(user_id, username=""):
                 server_names = reality_settings.get("serverNames", [])
                 sni = server_names[0] if isinstance(server_names, list) and server_names else srv.get("sni", "google.com")
 
-                # Порт: из SERVERS["link_port"], иначе прежняя логика по id, иначе порт инбаунда
+                # Порт: SERVERS["link_port"], иначе прежняя логика
                 my_port = (
                     srv.get("link_port")
                     or (443 if srv_id == "ru_bridge_1" else None)
@@ -1886,7 +1921,6 @@ async def get_vpn_config_clean(user_id, username=""):
                     or 443
                 )
 
-                # Название: из SERVERS["remark"], иначе прежняя логика
                 remark = srv.get("remark")
                 if not remark:
                     if srv_id in ("fi_1", "ru_bridge_1"):
@@ -1895,15 +1929,33 @@ async def get_vpn_config_clean(user_id, username=""):
                         remark = f"{srv['country_flag']}{srv['country_name']}"
                 safe_remark = quote(remark)
 
-                config_link = (
-                    f"vless://{client_uuid}@{srv['my_ip']}:{my_port}"
-                    f"?flow={srv_flow}&type=tcp&headerType=none&security=reality&fp={current_fp}"
-                    f"&sni={sni}&pbk={pbk}&sid={sid}#{safe_remark}"
-                )
+                if is_xhttp:
+                    xh = stream_settings.get("xhttpSettings") or {}
+                    x_path = srv.get("xhttp_path") or xh.get("path") or "/"
+                    x_mode = srv.get("xhttp_mode") or xh.get("mode") or "auto"
+                    x_host = srv.get("xhttp_host", "")
+                    x_extra = srv.get("xhttp_extra", "")      # уже в закодированном виде, как в ссылке из панели
+                    x_spx = srv.get("xhttp_spx", "")
+                    if not x_spx:
+                        x_spx = (reality_settings.get("settings") or {}).get("spiderX", "")
+
+                    config_link = (
+                        f"vless://{client_uuid}@{srv['my_ip']}:{my_port}"
+                        f"?flow=&type=xhttp&host={x_host}&path={x_path}&mode={x_mode}"
+                        + (f"&extra={x_extra}" if x_extra else "")
+                        + f"&security=reality&fp={current_fp}&sni={sni}&pbk={pbk}&sid={sid}"
+                        + (f"&spx={x_spx}" if x_spx else "")
+                        + f"#{safe_remark}"
+                    )
+                else:
+                    config_link = (
+                        f"vless://{client_uuid}@{srv['my_ip']}:{my_port}"
+                        f"?flow={srv_flow}&type=tcp&headerType=none&security=reality&fp={current_fp}"
+                        f"&sni={sni}&pbk={pbk}&sid={sid}#{safe_remark}"
+                    )
                 vless_links.append(config_link)
 
             except (aiohttp.ClientConnectionError, asyncio.TimeoutError) as e:
-                # Сетевой сбой: одна строка вместо traceback, сервер пропускается на DOWN_TTL
                 logging.warning(f"[{srv_id}] ошибка связи с панелью: {type(e).__name__}: {e}")
                 _mark_down(srv_id, f"{type(e).__name__}")
                 continue
@@ -1912,6 +1964,13 @@ async def get_vpn_config_clean(user_id, username=""):
                 continue
 
     return vless_links, final_expiry_time_ms
+
+
+
+
+
+
+
 
 
 # ---------------- Команда /servers (только Создатель) ----------------
