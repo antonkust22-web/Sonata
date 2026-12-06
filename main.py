@@ -1731,6 +1731,7 @@ SERVERS = _ServerList([
         "panel_password": "b6rmNjidyz",
         "inbound_id": 1,
         "my_ip": "51.250.1.140",
+        "link_port": 443,
         "pbk": "MWy1nxfIc9dnr41kXOPsolnK6WJXG1EB-j3xzI03Agk",
         "sid": "393b",
         "sni": "yandex.ru",
