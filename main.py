@@ -1717,6 +1717,25 @@ SERVERS = _ServerList([
         "xhttp_spx": "/2eda6bf291f6db7",
         "country_flag": "🇫🇮",
         "country_name": "Финляндия"
+    },
+    {
+        "id": "ru_1",
+        "paid": True,                     
+        "panel_url": "https://157.22.230.194:57360",
+        "base_path": "/9pldiMQrwbIcEkfGJ0",
+        "version": "3x-ui",
+        "flow": "",
+        "fp": "chrome",
+        "api_token": "VMlHsfT39ygV1Cos3Lda8DnSGWrUtfcgwP6DDz313fVjLQ5A",
+        "panel_user": "mLOcZhbkmo",
+        "panel_password": "b6rmNjidyz",
+        "inbound_id": 1,
+        "my_ip": "51.250.1.140",
+        "pbk": "MWy1nxfIc9dnr41kXOPsolnK6WJXG1EB-j3xzI03Agk",
+        "sid": "393b",
+        "sni": "yandex.ru",
+        "country_flag": "🇷🇺",
+        "country_name": "Обход №1"
     }
 ])
 
