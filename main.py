@@ -2947,14 +2947,13 @@ async def handle_promo_text_activation(message: types.Message, state: FSMContext
     promo_code = message.text.strip().upper()
     user_id = message.from_user.id
     username = message.from_user.username or f"user_{user_id}"
-    
+
     await state.clear()
     logging.info(f"🔍 [ПРОМО] Пользователь {user_id} ввел промокод: {promo_code}")
-    
-    # 1. Проверяем в БД
+
     db_result = activate_promo_in_db(promo_code, user_id)
     logging.info(f"🔍 [ПРОМО] Результат activate_promo_in_db: {db_result}")
-    
+
     if db_result == "NOT_FOUND":
         await message.answer("❌ <b>Такого промокода не существует.</b>", parse_mode="HTML")
         return
@@ -2964,7 +2963,7 @@ async def handle_promo_text_activation(message: types.Message, state: FSMContext
     elif db_result == "YOU_ALREADY_USED":
         await message.answer("❌ <b>Вы уже активировали этот промокод ранее!</b>", parse_mode="HTML")
         return
-        
+
     days_to_add = db_result
     if not isinstance(days_to_add, int) or days_to_add <= 0:
         logging.error(f"⚠️ Некорректное значение дней: {db_result}")
@@ -2972,30 +2971,28 @@ async def handle_promo_text_activation(message: types.Message, state: FSMContext
         return
 
     status_msg = await message.answer(f"🔄 Промокод принят!\nНачисляю {days_to_add} дней подписки и обновляю сервера...")
-    logging.info(f"⏳ [ПРОМО] Сообщение отправлено. Начинаем apply_subscription_extension...")
-    
-    try:
-        # ЗАВИСАНИЕ ПРОИСХОДИТ ЗДЕСЬ:
-        await apply_subscription_extension(user_id, username, days_to_add)
-        logging.info(f"✅ [ПРОМО] Функция apply_subscription_extension успешно завершилась!")
-        
-        user_data = get_user_from_db(user_id)
-        try:
-            updated_expiry = int(user_data[4]) if (user_data and len(user_data) > 4 and user_data[4] is not None) else 0
-        except (ValueError, TypeError):
-            updated_expiry = 0
-            
-        expiry_date = dt.datetime.fromtimestamp(updated_expiry).strftime('%d.%m.%Y в %H:%M') if updated_expiry > 0 else "Не определена"
 
-        await status_msg.edit_text(
-            f"🎉 <b>Промокод успешно активирован!</b>\n\n"
-            f"➕ Начислено: <b>{days_to_add} дней</b>\n"
-            f"📅 Новая дата окончания: <b>{expiry_date}</b>",
-            parse_mode="HTML"
-        )
-    except Exception as e:
-        logging.error(f"❌ КРИТИЧЕСКАЯ ОШИБКА в блоке выполнения промокода: {e}", exc_info=True)
-        await status_msg.edit_text("⚠️ Произошел сбой обновления серверов.", parse_mode="HTML")
+    ok = await apply_subscription_extension(user_id, username, days_to_add)
+
+    user_data = get_user_from_db(user_id)
+    try:
+        updated_expiry = int(user_data[4]) if (user_data and len(user_data) > 4 and user_data[4] is not None) else 0
+    except (ValueError, TypeError):
+        updated_expiry = 0
+    expiry_date = dt.datetime.fromtimestamp(updated_expiry).strftime('%d.%m.%Y в %H:%M') if updated_expiry > 0 else "Не определена"
+
+    text = (
+        f"🎉 <b>Промокод успешно активирован!</b>\n\n"
+        f"➕ Начислено: <b>{days_to_add} дней</b>\n"
+        f"📅 Новая дата окончания: <b>{expiry_date}</b>"
+    )
+    if not ok:
+        text += ("\n\n⚠️ <i>Часть серверов обновилась с задержкой. Если VPN не подключается — "
+                 "нажмите «Подключиться» ещё раз или напишите в поддержку.</i>")
+    try:
+        await status_msg.edit_text(text, parse_mode="HTML")
+    except Exception:
+        await message.answer(text, parse_mode="HTML")
 
 
 
@@ -3271,15 +3268,17 @@ async def admin_update_servers_decision(callback: types.CallbackQuery):
 
 
 
-
-STAFF_INF_EXPIRY = 4070908800   # 2099 год
+# ---------- 3. Безлимит для admin / ambassador ----------
+STAFF_INF_EXPIRY = 4070908800   # 2099-01-01 00:00 UTC
 STAFF_DEVICE_LIMIT = 999
 
 
 async def grant_infinity_access_for_staff(user_id: int) -> bool:
-    """Безлимитная подписка (до 2099) + безлимит устройств для admin/ambassador."""
+    """Безлимитная подписка (до 2099) + безлимит устройств (999) для admin/ambassador.
+    Даже если какая-то панель недоступна, БД и сайт всё равно получают 2099 и 999."""
     user_data = get_user_from_db(user_id)
     username = user_data[1] if (user_data and len(user_data) > 1 and user_data[1]) else ""
+    panels_ok = False
     try:
         # 1. Лимит устройств в БД — до продления, чтобы сайт сразу получил 999
         conn = sqlite3.connect(DB_PATH, timeout=30.0)
@@ -3287,18 +3286,76 @@ async def grant_infinity_access_for_staff(user_id: int) -> bool:
         conn.commit()
         conn.close()
 
-        # 2. Срок на всех панелях (3x-ui и старых) + пересборка конфига
-        ok = await renew_vpn_subscription_flexible(
-            user_id, 0, username, set_absolute_expiry=STAFF_INF_EXPIRY)
+        # 2. Срок 2099 на всех панелях + пересборка конфига
+        panels_ok = bool(await renew_vpn_subscription_flexible(
+            user_id, 0, username, set_absolute_expiry=STAFF_INF_EXPIRY))
 
-        # 3. Явно закрепляем лимит и срок на сайте
+        # 3. Страховка: в БД точно 2099 и 999, даже если renew не дошёл до записи
         fresh = get_user_from_db(user_id)
+        try:
+            db_exp = int(fresh[4]) if (fresh and fresh[4] is not None) else 0
+        except (ValueError, TypeError):
+            db_exp = 0
+        if fresh and db_exp != STAFF_INF_EXPIRY:
+            add_or_update_user(user_id, username, expiry_time=STAFF_INF_EXPIRY, device_limit=STAFF_DEVICE_LIMIT)
+            fresh = get_user_from_db(user_id)
+
+        # 4. Закрепляем срок и лимит на сайте
         if fresh and len(fresh) > 3 and fresh[3]:
             payload = base64.b64encode((fresh[2] or "").strip().encode('utf-8')).decode('utf-8')
             await send_sub_to_website(fresh[3], payload, STAFF_INF_EXPIRY, device_limit=STAFF_DEVICE_LIMIT)
 
-        logging.info(f"[STAFF] Безлимит для {user_id}: панели ok={ok}")
-        return bool(ok)
+        asyncio.create_task(sync_user_to_miniapp(user_id))
+        logging.info(f"[STAFF] Безлимит для {user_id}: панели ok={panels_ok}")
+        return panels_ok
+    except Exception as e:
+        logging.error(f"[STAFF] Ошибка выдачи безлимита {user_id}: {e}", exc_info=True)
+        return False
+        
+        
+
+
+
+# ---------- 3. Безлимит для admin / ambassador ----------
+STAFF_INF_EXPIRY = 4070908800   # 2099-01-01 00:00 UTC
+STAFF_DEVICE_LIMIT = 999
+
+
+async def grant_infinity_access_for_staff(user_id: int) -> bool:
+    """Безлимитная подписка (до 2099) + безлимит устройств (999) для admin/ambassador.
+    Даже если какая-то панель недоступна, БД и сайт всё равно получают 2099 и 999."""
+    user_data = get_user_from_db(user_id)
+    username = user_data[1] if (user_data and len(user_data) > 1 and user_data[1]) else ""
+    panels_ok = False
+    try:
+        # 1. Лимит устройств в БД — до продления, чтобы сайт сразу получил 999
+        conn = sqlite3.connect(DB_PATH, timeout=30.0)
+        conn.execute("UPDATE users SET device_limit = ? WHERE user_id = ?", (STAFF_DEVICE_LIMIT, user_id))
+        conn.commit()
+        conn.close()
+
+        # 2. Срок 2099 на всех панелях + пересборка конфига
+        panels_ok = bool(await renew_vpn_subscription_flexible(
+            user_id, 0, username, set_absolute_expiry=STAFF_INF_EXPIRY))
+
+        # 3. Страховка: в БД точно 2099 и 999, даже если renew не дошёл до записи
+        fresh = get_user_from_db(user_id)
+        try:
+            db_exp = int(fresh[4]) if (fresh and fresh[4] is not None) else 0
+        except (ValueError, TypeError):
+            db_exp = 0
+        if fresh and db_exp != STAFF_INF_EXPIRY:
+            add_or_update_user(user_id, username, expiry_time=STAFF_INF_EXPIRY, device_limit=STAFF_DEVICE_LIMIT)
+            fresh = get_user_from_db(user_id)
+
+        # 4. Закрепляем срок и лимит на сайте
+        if fresh and len(fresh) > 3 and fresh[3]:
+            payload = base64.b64encode((fresh[2] or "").strip().encode('utf-8')).decode('utf-8')
+            await send_sub_to_website(fresh[3], payload, STAFF_INF_EXPIRY, device_limit=STAFF_DEVICE_LIMIT)
+
+        asyncio.create_task(sync_user_to_miniapp(user_id))
+        logging.info(f"[STAFF] Безлимит для {user_id}: панели ok={panels_ok}")
+        return panels_ok
     except Exception as e:
         logging.error(f"[STAFF] Ошибка выдачи безлимита {user_id}: {e}", exc_info=True)
         return False
@@ -3310,119 +3367,30 @@ async def grant_infinity_access_for_staff(user_id: int) -> bool:
 
 
 
-
-
-
-async def apply_subscription_extension(user_id: int, username: str, days_to_add: int):
-    """
-    Полностью продлевает подписку пользователя:
-    1. Пересчитывает время (в БД секунды, на панелях мс)
-    2. Обновляет 3X-UI панели
-    3. Перезапускает генерацию конфигов и пушит новый Base64 на сайт
-    """
-    # ---- 1. Расчет времени ----
+async def apply_subscription_extension(user_id: int, username: str, days_to_add: int) -> bool:
+    """Продлевает подписку на days_to_add дней на всех оплаченных серверах.
+    Вся работа делается в renew_vpn_subscription_flexible (Bearer-токен для 3x-ui, flow, inbound_id,
+    пересборка конфига, запись в БД и на сайт). Возвращает True, если панели обновились и конфиг собран."""
     user_data = get_user_from_db(user_id)
-    
-    # ИСПРАВЛЕНО: берем индекс [4] (expiry_time) вместо [3] и принудительно переводим в int
     try:
-        current_expiry_seconds = int(user_data[4]) if (user_data and len(user_data) > 4 and user_data[4] is not None) else 0
+        cur_exp = int(user_data[4]) if (user_data and len(user_data) > 4 and user_data[4] is not None) else 0
     except (ValueError, TypeError):
-        current_expiry_seconds = 0
-    
-    current_time_seconds = int(time.time())
-    seconds_to_add = days_to_add * 24 * 60 * 60
-    
-    # Если подписка истекла или равна 0 -> считаем от сейчас
-    if current_expiry_seconds <= current_time_seconds:
-        new_expiry_seconds = current_time_seconds + seconds_to_add
-    else:
-        # Если еще активна -> плюсуем сверху
-        new_expiry_seconds = current_expiry_seconds + seconds_to_add
-        
-    new_expiry_ms = new_expiry_seconds * 1000 # Для панелей переводим в мс
+        cur_exp = 0
 
+    # у безлимитных (staff, год 2099 и т.п.) срок не двигаем
+    if cur_exp > int(time.time()) + 3000 * 86400:
+        logging.info(f"[PROMO] У {user_id} безлимитная подписка — срок не меняю")
+        return True
 
-    # ---- 2. Обновление внешних панелей 3X-UI ----
-    jar = aiohttp.CookieJar(unsafe=True)
-    connector = aiohttp.TCPConnector(ssl=False)
-
-    async with aiohttp.ClientSession(connector=connector, cookie_jar=jar) as session:
-        for srv in SERVERS:
-            try:
-                email_for_panel = f"{srv['country_flag']}_{srv['country_name']}_#{user_id}".replace(" ", "_")
-                
-                # Авторизация на панели
-                login_url = f"{srv['panel_url']}{srv['base_path']}/login"
-                async with session.post(login_url, data={"username": srv['panel_user'], "password": srv['panel_password']}, timeout=10) as resp:
-                    await resp.text()
-
-                headers = {"Accept": "application/json"}
-
-                # Получение данных инбаунда
-                get_url = f"{srv['panel_url']}{srv['base_path']}/panel/api/inbounds/get/{srv['inbound_id']}"
-                async with session.get(get_url, headers=headers, timeout=10) as resp:
-                    res_json = await resp.json()
-                    
-                if not res_json.get("success"):
-                    continue
-
-                settings = json.loads(res_json["obj"]["settings"])
-                clients = settings.get("clients", [])
-                
-                current_client = next((c for c in clients if c.get("tgId") == user_id), None)
-                if not current_client:
-                    old_email = f"user_{user_id}"
-                    current_client = next((c for c in clients if c.get("email") == old_email), None)
-
-                # Если клиента нет, создаем базового через ваш чистый метод
-                if not current_client:
-                    await get_vpn_config_clean(user_id, username)
-                    async with session.get(get_url, headers=headers, timeout=10) as r_retry:
-                        res_json = await r_retry.json()
-                    settings = json.loads(res_json["obj"]["settings"])
-                    current_client = next((c for c in settings.get("clients", []) if c.get("tgId") == user_id), None)
-
-                if not current_client:
-                    continue
-
-                client_uuid = current_client.get("id")
-                sub_id = current_client.get("subId", secrets.token_hex(8))
-
-                # Отправляем новый expiryTime (в мс) на панель
-                update_url = f"{srv['panel_url']}{srv['base_path']}/panel/api/inbounds/updateClient/{client_uuid}"
-                client_data = {
-                    "id": str(srv['inbound_id']),
-                    "settings": json.dumps({"clients": [{
-                        "id": client_uuid,
-                        "email": email_for_panel,
-                        "limitIp": current_client.get("limitIp", 2),
-                        "totalGB": current_client.get("totalGB", 0),
-                        "expiryTime": new_expiry_ms, 
-                        "enable": True,
-                        "tgId": user_id,
-                        "subId": sub_id  
-                    }]})
-                }
-                async with session.post(update_url, headers=headers, data=client_data, timeout=10) as r:
-                    await r.text()
-
-            except Exception as e:
-                logging.error(f"Ошибка применения промокода на сервере {srv['id']}: {e}")
-
-    # ---- 3. Генерация обновленного Base64 и синхронизация с сайтом ----
     try:
-        vless_links, _ = await get_vpn_config_clean(user_id, username)
-        combined_configs = "\n".join(vless_links) if vless_links else ""
-        base64_payload = base64.b64encode(combined_configs.strip().encode('utf-8')).decode('utf-8')
-        
-        sub_id = "e" + hashlib.md5(str(user_id).encode()).hexdigest()[:15]
-        
-        await send_sub_to_website(sub_id, base64_payload, new_expiry_seconds)
-        add_or_update_user(user_id, username, combined_configs, sub_id, new_expiry_seconds)
-        
+        ok = await renew_vpn_subscription_flexible(user_id, int(days_to_add), username or "")
     except Exception as e:
-        logging.error(f"Ошибка синхронизации сайта при промокоде: {e}")
-        add_or_update_user(user_id, username, None, None, new_expiry_seconds)
+        logging.error(f"[PROMO] renew упал для {user_id}: {e}", exc_info=True)
+        return False
+
+    if not ok:
+        logging.warning(f"[PROMO] Дни для {user_id} записаны в БД, но панели обновились не полностью (см. логи [RENEW])")
+    return bool(ok)
 
 
 
