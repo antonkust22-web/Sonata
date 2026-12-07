@@ -30,6 +30,8 @@ import json
 import logging
 import os
 import sqlite3
+import time
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 import aiohttp
 
@@ -168,17 +170,176 @@ def _kb() -> InlineKeyboardMarkup:
     ])
 
 
+# ---------------------------------------------------------------- JSON-ПОДПИСКА ДЛЯ HAPP
+# Happ читает JSON только целым массивом конфигов (как JSON-подписка 3x-ui), а не строкой среди ссылок.
+# Поэтому бот собирает массив: каждая ссылка vless:// превращается в полный xray-конфиг,
+# а ваш «Авто-обход» вставляется как есть. Массив уходит на сайт отдельным запросом (update_json).
+
+def _decode_extra(v: str):
+    """extra в ссылках бывает закодирован дважды (%257B...) — раскодируем, пока не получится JSON-объект."""
+    cur = v
+    for _ in range(4):
+        try:
+            obj = json.loads(cur)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+        nxt = unquote(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    return None
+
+
+def vless_to_xray(link: str):
+    """Ссылка vless:// -> полный xray-конфиг (dict) или None, если формат не поддерживается."""
+    try:
+        sp = urlsplit(link.strip())
+        if sp.scheme != "vless" or not sp.hostname or not sp.username or not sp.port:
+            return None
+        q = dict(parse_qsl(sp.query, keep_blank_values=True))
+        remark = unquote(sp.fragment) or "Sonata VPN"
+        net = (q.get("type") or "tcp").lower()
+        sec = (q.get("security") or "none").lower()
+
+        user = {"id": sp.username, "encryption": q.get("encryption") or "none"}
+        if q.get("flow"):
+            user["flow"] = q["flow"]
+
+        stream = {"network": net, "security": sec}
+        if sec == "reality":
+            stream["realitySettings"] = {
+                "show": False, "serverName": q.get("sni", ""), "fingerprint": q.get("fp") or "chrome",
+                "publicKey": q.get("pbk", ""), "shortId": q.get("sid", ""), "spiderX": q.get("spx", ""),
+            }
+        elif sec == "tls":
+            tls = {"serverName": q.get("sni", ""), "fingerprint": q.get("fp") or "chrome"}
+            if q.get("alpn"):
+                tls["alpn"] = [a for a in q["alpn"].split(",") if a]
+            stream["tlsSettings"] = tls
+        elif sec != "none":
+            return None
+
+        if net == "xhttp":
+            x = {"path": q.get("path") or "/", "mode": q.get("mode") or "auto"}
+            if q.get("host"):
+                x["host"] = q["host"]
+            if q.get("extra"):
+                extra = _decode_extra(q["extra"])
+                if extra:
+                    x["extra"] = extra
+            stream["xhttpSettings"] = x
+        elif net == "ws":
+            ws = {"path": q.get("path") or "/"}
+            if q.get("host"):
+                ws["headers"] = {"Host": q["host"]}
+            stream["wsSettings"] = ws
+        elif net == "tcp":
+            pass
+        else:
+            return None            # grpc, kcp и т.п. — в ваших серверах не используются
+
+        return {
+            "remarks": remark,
+            "log": {"loglevel": "warning"},
+            "dns": {"servers": ["1.1.1.1", "8.8.8.8"], "queryStrategy": "UseIPv4"},
+            "inbounds": [
+                {"listen": "127.0.0.1", "port": 10808, "protocol": "socks", "tag": "socks",
+                 "settings": {"auth": "noauth", "udp": True},
+                 "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True}},
+                {"listen": "127.0.0.1", "port": 10809, "protocol": "http", "tag": "http"},
+            ],
+            "outbounds": [
+                {"tag": "proxy", "protocol": "vless",
+                 "settings": {"vnext": [{"address": sp.hostname, "port": sp.port, "users": [user]}]},
+                 "streamSettings": stream, "mux": {"enabled": False, "concurrency": -1}},
+                {"tag": "direct", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}},
+                {"tag": "block", "protocol": "blackhole"},
+            ],
+            "routing": {
+                "domainStrategy": "IPIfNonMatch",
+                "rules": [
+                    {"type": "field", "ip": ["geoip:private"], "outboundTag": "direct"},
+                    {"type": "field", "network": "udp", "port": "443", "outboundTag": "block"},
+                ],
+            },
+        }
+    except Exception as e:
+        logging.error(f"[AUTOBYPASS] Не удалось превратить ссылку в конфиг: {type(e).__name__}: {e}")
+        return None
+
+
+def content_to_json_array(text: str):
+    """Текст подписки (ссылки + JSON-строки, по одной в строке) -> JSON-массив для Happ (str) или None."""
+    configs = []
+    has_json = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            try:
+                configs.append(json.loads(line))
+                has_json = True
+            except Exception as e:
+                logging.error(f"[AUTOBYPASS] JSON-строка в конфиге повреждена: {e}")
+                return None
+        elif line.lower().startswith("vless://"):
+            cfg = vless_to_xray(line)
+            if cfg is None:
+                logging.error("[AUTOBYPASS] Не удалось конвертировать ссылку — JSON-выдача для Happ пропущена")
+                return None
+            configs.append(cfg)
+        else:
+            return None            # неизвестная строка — не рискуем
+    if not has_json or not configs:
+        return None
+    return json.dumps(configs, ensure_ascii=False, separators=(",", ":"))
+
+
+def _decode_content(b64_or_text: str) -> str:
+    """send_sub_to_website получает base64 (или голый текст) — возвращаем текст подписки."""
+    c = (b64_or_text or "").strip()
+    if not c:
+        return ""
+    if "vless://" in c or c.startswith("{"):
+        return c
+    try:
+        return base64.b64decode(c + "=" * (-len(c) % 4)).decode("utf-8", "ignore")
+    except Exception:
+        return ""
+
+
+async def _push_json_to_site(g: dict, token: str, text: str):
+    arr = content_to_json_array(text)
+    if arr is None:
+        return
+    url = f"{g.get('API_URL', 'https://sn-go.ru/index.php')}?update_json=1&secret={g.get('SECRET_KEY', '')}"
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.post(url, data={"token": str(token), "json_content": arr},
+                              timeout=aiohttp.ClientTimeout(total=15)) as r:
+                res = (await r.text()).strip()
+        if res != "OK":
+            logging.warning(f"[AUTOBYPASS] Сайт не принял JSON-выдачу для {token}: «{res[:80]}»")
+    except Exception as e:
+        logging.error(f"[AUTOBYPASS] Не удалось отправить JSON на сайт для {token}: {type(e).__name__}: {e}")
+
+
 # ---------------------------------------------------------------- ДИАГНОСТИКА
 async def _check(g: dict, user_id: int) -> str:
-    """Показывает, на каком шаге пропадает «Авто-обход»: обёртка -> БД бота -> ответ сайта."""
+    """Показывает, на каком шаге пропадает «Авто-обход»: обёртки -> БД бота -> ответ сайта для Happ."""
     def ok(b):
         return "✅" if b else "❌"
 
     out = ["🔍 <b>Проверка «Авто-обхода»</b> (ваш аккаунт)\n"]
-    wrapped = bool(getattr(g.get("get_vpn_config_clean"), "_auto_bypass_wrapped", False))
-    out.append(f"{ok(wrapped)} Обёртка над get_vpn_config_clean: {'активна' if wrapped else 'НЕ активна'}")
+    w1 = bool(getattr(g.get("get_vpn_config_clean"), "_auto_bypass_wrapped", False))
+    w2 = bool(getattr(g.get("send_sub_to_website"), "_auto_bypass_wrapped", False))
+    out.append(f"{ok(w1)} Вставка в конфиг (get_vpn_config_clean): {'активна' if w1 else 'НЕ активна'}")
+    out.append(f"{ok(w2)} JSON-выдача для Happ (send_sub_to_website): {'активна' if w2 else 'НЕ активна'}")
     out.append(f"{ok(is_enabled())} Выдача: {'включена' if is_enabled() else 'выключена'}")
-    out.append(f"{ok(bool(_state['line']))} JSON: {'загружен' if _state['line'] else 'не загружен'}")
+    out.append(f"{ok(bool(_state['line']))} JSON-файл: {'загружен' if _state['line'] else 'не загружен'}")
 
     try:
         row = g["get_user_from_db"](user_id)
@@ -191,51 +352,60 @@ async def _check(g: dict, user_id: int) -> str:
 
     cfg = row[2] or ""
     sub_id = row[3] or ""
-    cfg_lines = [l for l in cfg.splitlines() if l.strip()]
     in_db = bool(_state["line"]) and _state["line"] in cfg
-    out.append(f"{ok(in_db)} В БД бота (vpn_config): строк {len(cfg_lines)}, JSON-строка {'есть' if in_db else 'ОТСУТСТВУЕТ'}")
+    n_lines = len([l for l in cfg.splitlines() if l.strip()])
+    out.append(f"{ok(in_db)} В БД бота: строк {n_lines}, JSON-строка {'есть' if in_db else 'ОТСУТСТВУЕТ'}")
 
-    site_has = {}
+    legacy_clean = None
+    json_ok = None
     if sub_id:
         base = str(g.get("API_URL", "https://sn-go.ru/index.php")).rsplit("/", 1)[0]
         url = f"{base}/{sub_id}"
-        for label, ua in (("как Happ", "Happ/2.0.0"), ("как обычный клиент", "Mozilla/5.0")):
+        for label, u in (("обычная подписка", url), ("JSON-подписка (?json=1)", url + "?json=1")):
             try:
                 async with aiohttp.ClientSession() as s:
-                    async with s.get(url, headers={"User-Agent": ua}, timeout=aiohttp.ClientTimeout(total=15)) as r:
+                    async with s.get(u, headers={"User-Agent": "Happ/2.0.0"}, timeout=aiohttp.ClientTimeout(total=15)) as r:
                         raw = await r.read()
-                        status, ctype = r.status, r.headers.get("Content-Type", "?")
+                        status, ctype = r.status, r.headers.get("Content-Type", "?").split(";")[0]
                 text = raw.decode("utf-8", "ignore")
-                decoded = text
                 st = text.strip()
-                if st and not st.startswith(("[", "{", "<")):
+                if st.startswith("["):
                     try:
-                        decoded = base64.b64decode(st + "=" * (-len(st) % 4)).decode("utf-8", "ignore")
+                        arr = json.loads(st)
+                        has = any(isinstance(c, dict) and (NAME in str(c.get("remarks", ""))) for c in arr)
+                        out.append(f"{ok(has)} {label}: HTTP {status}, <code>{ctype}</code>, JSON-массив, конфигов: {len(arr)}, «{NAME}» {'есть' if has else 'ОТСУТСТВУЕТ'}")
+                        json_ok = has
                     except Exception:
-                        pass
-                has = ("wa-bridge-0" in decoded) or (NAME in decoded)
-                site_has[label] = has
-                out.append(f"{ok(has)} Ответ сайта ({label}): HTTP {status}, <code>{ctype.split(';')[0]}</code>, "
-                           f"{len(raw)} байт, JSON {'есть' if has else 'ОТСУТСТВУЕТ'}")
+                        out.append(f"❌ {label}: HTTP {status}, пришёл повреждённый JSON")
+                        json_ok = False
+                else:
+                    try:
+                        dec = base64.b64decode(st + "=" * (-len(st) % 4)).decode("utf-8", "ignore")
+                    except Exception:
+                        dec = text
+                    n_links = sum(1 for l in dec.splitlines() if l.strip().lower().startswith("vless://"))
+                    stray = any(l.strip().startswith("{") for l in dec.splitlines())
+                    if label.startswith("обычная"):
+                        legacy_clean = not stray
+                    out.append(f"{ok(not stray) if label.startswith('обычная') else '⚠️'} {label}: HTTP {status}, <code>{ctype}</code>, "
+                               f"ссылок {n_links}, JSON-строк внутри: {'есть (index.php не обновлён?)' if stray else 'нет'}")
             except Exception as e:
-                site_has[label] = None
-                out.append(f"⚠️ Сайт ({label}) не ответил: <code>{type(e).__name__}</code>")
+                out.append(f"⚠️ {label}: сайт не ответил (<code>{type(e).__name__}</code>)")
     else:
-        out.append("⚠️ У вас нет токена подписки (github_raw_url) — сайт не проверить.")
+        out.append("⚠️ У вас нет токена подписки — сайт не проверить.")
 
     out.append("")
-    if not wrapped or not _state["line"] or not is_enabled():
-        out.append("<b>Вывод:</b> модуль не вставляет конфиг — см. красные пункты выше.")
+    if not (w1 and w2) or not _state["line"] or not is_enabled():
+        out.append("<b>Вывод:</b> модуль не работает полностью — см. красные пункты выше.")
     elif not in_db:
-        out.append("<b>Вывод:</b> до БД конфиг не доходит. Нажмите «Подключиться» или /update_servers и проверьте снова; "
-                   "если останется ❌ — пришлите логи [AUTOBYPASS] и [RENEW].")
-    elif any(v is False for v in site_has.values()):
-        out.append("<b>Вывод:</b> в БД бота конфиг есть, а сайт его не отдаёт — отсекает index.php. Пришлите index.php.")
-    elif any(v for v in site_has.values()):
-        out.append("<b>Вывод:</b> сайт JSON отдаёт, но Happ его, вероятно, не читает внутри списка ссылок "
-                   "(JSON должен идти массивом). Пришлите index.php — переделаем выдачу.")
+        out.append("<b>Вывод:</b> конфиг не дошёл до БД. Нажмите «Подключиться» или /update_servers и проверьте снова.")
+    elif json_ok:
+        out.append("<b>Вывод:</b> всё работает. Добавьте в Happ подписку со ссылкой вида <code>…/ваш_токен?json=1</code> "
+                   "(пока на сайте режим «test»); когда убедитесь, что серверы видны, переключите режим на «on».")
+    elif json_ok is False:
+        out.append("<b>Вывод:</b> сайт не отдал JSON-массив. Проверьте, что новый index.php загружен, и нажмите /update_servers.")
     else:
-        out.append("<b>Вывод:</b> сайт не ответил, проверить его часть не удалось.")
+        out.append("<b>Вывод:</b> проверить сайт не удалось.")
     out.append("\n<i>Проверка делает запросы к вашей подписке: в списке ваших устройств может появиться тестовое — его можно удалить.</i>")
     return "\n".join(out)
 
@@ -275,6 +445,34 @@ def setup(g: dict):
         wrapped._auto_bypass_wrapped = True
         wrapped.__name__ = getattr(original, "__name__", "get_vpn_config_clean")
         g["get_vpn_config_clean"] = wrapped
+
+    # 1б) оборачиваем send_sub_to_website: после обычной отправки конфига на сайт отправляем JSON-массив для Happ
+    orig_send = g.get("send_sub_to_website")
+    if orig_send is None:
+        logging.error("[AUTOBYPASS] send_sub_to_website не найдена — JSON-выдача для Happ НЕ работает")
+    elif not getattr(orig_send, "_auto_bypass_wrapped", False):
+        async def wrapped_send(*args, **kwargs):
+            result = await orig_send(*args, **kwargs)
+            try:
+                token = args[0] if args else kwargs.get("token")
+                content = args[1] if len(args) > 1 else kwargs.get("b64_content")
+                expiry = args[2] if len(args) > 2 else kwargs.get("expiry")
+                blocked = args[3] if len(args) > 3 else kwargs.get("is_blocked", False)
+                try:
+                    expired = expiry is not None and int(expiry) <= int(time.time())
+                except (TypeError, ValueError):
+                    expired = False
+                if token and content and not blocked and not expired and is_enabled():
+                    text = _decode_content(content)
+                    if text:
+                        await _push_json_to_site(g, token, text)
+            except Exception as e:
+                logging.error(f"[AUTOBYPASS] Ошибка JSON-выдачи: {e}", exc_info=True)
+            return result
+
+        wrapped_send._auto_bypass_wrapped = True
+        wrapped_send.__name__ = getattr(orig_send, "__name__", "send_sub_to_website")
+        g["send_sub_to_website"] = wrapped_send
 
     # 2) команда /autobypass (+ on | off | reload)
     @dp.message(Command("autobypass"))
