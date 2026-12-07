@@ -1,5 +1,5 @@
 """
-auto_bypass_block.py — статичный сервер «Авто-обход» для Sonata VPN.
+auto_bypass_block.py — «Авто-обход»: готовый xray JSON-конфиг (для Happ) в подписке Sonata VPN.
 
 Подключение в основном файле:
 
@@ -9,20 +9,26 @@ auto_bypass_block.py — статичный сервер «Авто-обход»
         ...
         auto_bypass_block.setup(globals())   # ПЕРВЫМ среди всех *.setup(globals()), до trial_block и miniapp_api
 
-Что делает модуль:
-  * добавляет в каждый собранный конфиг готовую ссылку vless:// «Авто-обход»
-    (панели не опрашиваются, сервера нет в SERVERS — это просто строка в конфиге);
-  * ставит её перед сервером ru_1 (если ru_1 нет в конфиге — в конец);
-  * команда /autobypass (только ADMIN_ID) включает и выключает выдачу;
-  * переключатель хранится в БД бота (таблица auto_bypass_settings) и переживает перезапуск.
+Рядом с этим файлом (в той же папке, что и основной файл бота) должен лежать
+    auto_bypass_config.json
+— тот самый JSON, который вы прислали, без единой правки.
 
-Как это работает: setup() оборачивает функцию get_vpn_config_clean в globals() основного файла.
-Всё, что её вызывает (подключение, продление, /update_servers, промокоды), автоматически
-получает конфиг с «Авто-обходом», а дальше конфиг как обычно пишется в БД и на сайт.
+Что делает модуль:
+  * читает auto_bypass_config.json, меняет в нём только название (remarks -> «🇷🇺 Авто-обход»)
+    и убирает log.access (путь к файлу логов с вашего iPhone, на других устройствах он не существует);
+  * сжимает JSON в одну строку и добавляет её в каждый собранный конфиг перед сервером ru_1
+    (если ru_1 нет в конфиге — в конец). Панели не опрашиваются, сервера нет в SERVERS;
+  * дальше конфиг, как обычно, пишется в БД бота и уходит на сайт;
+  * команда /autobypass (только ADMIN_ID): вкл/выкл выдачи, /autobypass reload — перечитать JSON без перезапуска;
+  * переключатель хранится в БД бота (таблица auto_bypass_settings).
+
+Работает через обёртку над get_vpn_config_clean в globals() основного файла: всё, что её вызывает
+(подключение, продление, /update_servers, промокоды), получает конфиг с «Авто-обходом».
 """
+import json
 import logging
+import os
 import sqlite3
-import urllib.parse
 
 from aiogram import F, types
 from aiogram.exceptions import TelegramBadRequest
@@ -33,18 +39,34 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 NAME = "Авто-обход"
 FLAG = "🇷🇺"
 BEFORE_SERVER_ID = "ru_1"          # перед этим сервером вставляется «Авто-обход»
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "auto_bypass_config.json")
 
-SERVER = {
-    "uuid": "bfb3e07b-b9a0-41ed-9613-83a1b64007bd",
-    "host": "194.55.239.150",
-    "port": 443,
-    "path": "/catalog/feed/WeNxSvpliykH",
-    "fp": "firefox",
-    "alpn": "http/1.1",
-    "vcn": "tavrmed.store",        # имя, по которому проверяется сертификат (verifyPeerCertByName)
-}
+_state = {"enabled": True, "db_path": None, "line": None, "error": "", "size": 0}
 
-_state = {"enabled": True, "db_path": None}
+
+# ---------------------------------------------------------------- JSON-КОНФИГ
+def load_config() -> bool:
+    """Читает JSON, меняет название, убирает log.access, сжимает в одну строку."""
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+        if not isinstance(cfg, dict):
+            raise ValueError("корень JSON должен быть объектом { ... }")
+        cfg["remarks"] = f"{FLAG} {NAME}"
+        log = cfg.get("log")
+        if isinstance(log, dict):
+            log.pop("access", None)
+        _state["line"] = json.dumps(cfg, ensure_ascii=False, separators=(",", ":"))
+        _state["size"] = len(_state["line"].encode("utf-8"))
+        _state["error"] = ""
+        logging.info(f"[AUTOBYPASS] JSON загружен: {_state['size']} байт")
+        return True
+    except Exception as e:
+        _state["line"] = None
+        _state["size"] = 0
+        _state["error"] = f"{type(e).__name__}: {e}"
+        logging.error(f"[AUTOBYPASS] Не удалось загрузить {CONFIG_PATH}: {_state['error']}")
+        return False
 
 
 # ---------------------------------------------------------------- ПЕРЕКЛЮЧАТЕЛЬ В БД
@@ -54,7 +76,7 @@ def _conn():
     return conn
 
 
-def _load():
+def _load_flag():
     try:
         conn = _conn()
         try:
@@ -87,18 +109,7 @@ def set_enabled(on: bool) -> bool:
         return False
 
 
-# ---------------------------------------------------------------- ССЫЛКА И ВСТАВКА
-def build_link() -> str:
-    c = SERVER
-    q = {
-        "encryption": "none", "security": "tls", "sni": c["host"], "fp": c["fp"],
-        "alpn": c["alpn"], "type": "ws", "host": c["host"], "path": c["path"], "vcn": c["vcn"],
-    }
-    query = urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
-    remark = urllib.parse.quote(f"{FLAG} {NAME}")
-    return f"vless://{c['uuid']}@{c['host']}:{c['port']}?{query}#{remark}"
-
-
+# ---------------------------------------------------------------- ВСТАВКА В КОНФИГ
 def _server_ip(servers, server_id):
     try:
         items = servers.all() if hasattr(servers, "all") else list(servers)
@@ -108,10 +119,9 @@ def _server_ip(servers, server_id):
 
 
 def _inject(links, servers):
-    """Возвращает новый список ссылок с «Авто-обходом» перед BEFORE_SERVER_ID (или в конце)."""
-    link = build_link()
-    uuid_marker = SERVER["uuid"]
-    if any(uuid_marker in l for l in links):         # уже есть — не дублируем
+    """Новый список с JSON-строкой «Авто-обхода» перед BEFORE_SERVER_ID (или в конце)."""
+    line = _state["line"]
+    if not line or line in links:
         return links
     links = list(links)
     pos = None
@@ -122,20 +132,26 @@ def _inject(links, servers):
                 pos = i
                 break
     if pos is None:
-        links.append(link)
+        links.append(line)
     else:
-        links.insert(pos, link)
+        links.insert(pos, line)
     return links
 
 
 # ---------------------------------------------------------------- ТЕКСТЫ КОМАНДЫ
 def _text() -> str:
     on = is_enabled()
+    if _state["line"]:
+        cfg_state = f"✅ загружен ({_state['size'] // 1024 + 1} КБ)"
+    else:
+        cfg_state = f"❌ не загружен: <code>{_state['error'] or 'нет данных'}</code>"
     return (f"🛰 <b>{NAME}</b>\n\n"
             f"Статус: {'🟢 <b>включён</b>' if on else '🔴 <b>выключен</b>'}\n"
+            f"JSON-конфиг: {cfg_state}\n"
             f"Стоит в конфиге перед «{BEFORE_SERVER_ID}» и выдаётся всем с подпиской.\n\n"
             "<i>Изменение попадёт в конфиги при следующем «Подключиться» или продлении. "
-            "Чтобы обновить сразу всем активным — /update_servers.</i>")
+            "Чтобы обновить сразу всем активным — /update_servers.\n"
+            "Перечитать JSON-файл без перезапуска: /autobypass reload</i>")
 
 
 def _kb() -> InlineKeyboardMarkup:
@@ -143,6 +159,7 @@ def _kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=("✅ Включён ✔" if on else "✅ Включить"), callback_data="abp:1")],
         [InlineKeyboardButton(text=("❌ Выключен ✔" if not on else "❌ Выключить"), callback_data="abp:0")],
+        [InlineKeyboardButton(text="🔄 Перечитать JSON", callback_data="abp:r")],
     ])
 
 
@@ -153,7 +170,8 @@ def setup(g: dict):
     admin_id = g["ADMIN_ID"]
 
     _state["db_path"] = g["DB_PATH"]
-    _load()
+    _load_flag()
+    load_config()
 
     # 1) оборачиваем get_vpn_config_clean (один раз, даже если setup вызвали дважды)
     original = g.get("get_vpn_config_clean")
@@ -165,8 +183,8 @@ def setup(g: dict):
             try:
                 links, expiry = result
                 # если ни одна панель не ответила (links пуст) — ничего не трогаем,
-                # чтобы renew_* по-прежнему оставлял прежний рабочий конфиг, а не затирал его одной ссылкой
-                if links and is_enabled():
+                # чтобы renew_* оставлял прежний рабочий конфиг, а не затирал его одной строкой
+                if links and is_enabled() and _state["line"]:
                     links = _inject(links, g.get("SERVERS", []))
                 return links, expiry
             except Exception as e:
@@ -177,7 +195,7 @@ def setup(g: dict):
         wrapped.__name__ = getattr(original, "__name__", "get_vpn_config_clean")
         g["get_vpn_config_clean"] = wrapped
 
-    # 2) команда /autobypass (+ /autobypass on|off)
+    # 2) команда /autobypass (+ on | off | reload)
     @dp.message(Command("autobypass"))
     async def cmd_autobypass(message: types.Message, command: CommandObject):
         if message.from_user.id != admin_id:
@@ -191,6 +209,8 @@ def setup(g: dict):
             if not set_enabled(False):
                 await message.answer("❌ Не удалось сохранить.")
                 return
+        elif arg == "reload":
+            load_config()
         await message.answer(_text(), reply_markup=_kb(), parse_mode="HTML")
 
     @dp.callback_query(F.data.startswith("abp:"))
@@ -198,13 +218,19 @@ def setup(g: dict):
         if callback.from_user.id != admin_id:
             await callback.answer("❌ Нет прав.", show_alert=True)
             return
-        if not set_enabled(callback.data.split(":")[1] == "1"):
-            await callback.answer("❌ Не удалось сохранить.", show_alert=True)
-            return
-        await callback.answer("✅ Сохранено")
+        action = callback.data.split(":")[1]
+        if action == "r":
+            ok = load_config()
+            await callback.answer("✅ JSON перечитан" if ok else "❌ Ошибка чтения JSON", show_alert=not ok)
+        else:
+            if not set_enabled(action == "1"):
+                await callback.answer("❌ Не удалось сохранить.", show_alert=True)
+                return
+            await callback.answer("✅ Сохранено")
         try:
             await callback.message.edit_text(_text(), reply_markup=_kb(), parse_mode="HTML")
         except TelegramBadRequest:
             pass
 
-    logging.info(f"[AUTOBYPASS] Модуль подключён, выдача: {'ВКЛ' if is_enabled() else 'ВЫКЛ'}")
+    logging.info(f"[AUTOBYPASS] Модуль подключён, выдача: {'ВКЛ' if is_enabled() else 'ВЫКЛ'}, "
+                 f"JSON: {'ок' if _state['line'] else 'НЕ ЗАГРУЖЕН'}")
