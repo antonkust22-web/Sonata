@@ -25,10 +25,13 @@ auto_bypass_block.py — «Авто-обход»: готовый xray JSON-ко�
 Работает через обёртку над get_vpn_config_clean в globals() основного файла: всё, что её вызывает
 (подключение, продление, /update_servers, промокоды), получает конфиг с «Авто-обходом».
 """
+import base64
 import json
 import logging
 import os
 import sqlite3
+
+import aiohttp
 
 from aiogram import F, types
 from aiogram.exceptions import TelegramBadRequest
@@ -151,7 +154,8 @@ def _text() -> str:
             f"Стоит в конфиге перед «{BEFORE_SERVER_ID}» и выдаётся всем с подпиской.\n\n"
             "<i>Изменение попадёт в конфиги при следующем «Подключиться» или продлении. "
             "Чтобы обновить сразу всем активным — /update_servers.\n"
-            "Перечитать JSON-файл без перезапуска: /autobypass reload</i>")
+            "Перечитать JSON-файл без перезапуска: /autobypass reload\n"
+            "Диагностика, где пропадает конфиг: /autobypass check</i>")
 
 
 def _kb() -> InlineKeyboardMarkup:
@@ -160,7 +164,80 @@ def _kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text=("✅ Включён ✔" if on else "✅ Включить"), callback_data="abp:1")],
         [InlineKeyboardButton(text=("❌ Выключен ✔" if not on else "❌ Выключить"), callback_data="abp:0")],
         [InlineKeyboardButton(text="🔄 Перечитать JSON", callback_data="abp:r")],
+        [InlineKeyboardButton(text="🔍 Проверка", callback_data="abp:c")],
     ])
+
+
+# ---------------------------------------------------------------- ДИАГНОСТИКА
+async def _check(g: dict, user_id: int) -> str:
+    """Показывает, на каком шаге пропадает «Авто-обход»: обёртка -> БД бота -> ответ сайта."""
+    def ok(b):
+        return "✅" if b else "❌"
+
+    out = ["🔍 <b>Проверка «Авто-обхода»</b> (ваш аккаунт)\n"]
+    wrapped = bool(getattr(g.get("get_vpn_config_clean"), "_auto_bypass_wrapped", False))
+    out.append(f"{ok(wrapped)} Обёртка над get_vpn_config_clean: {'активна' if wrapped else 'НЕ активна'}")
+    out.append(f"{ok(is_enabled())} Выдача: {'включена' if is_enabled() else 'выключена'}")
+    out.append(f"{ok(bool(_state['line']))} JSON: {'загружен' if _state['line'] else 'не загружен'}")
+
+    try:
+        row = g["get_user_from_db"](user_id)
+    except Exception as e:
+        row = None
+        out.append(f"❌ Не удалось прочитать БД: <code>{type(e).__name__}</code>")
+    if not row:
+        out.append("\n⚠️ Вас нет в БД бота — дальше проверять нечего.")
+        return "\n".join(out)
+
+    cfg = row[2] or ""
+    sub_id = row[3] or ""
+    cfg_lines = [l for l in cfg.splitlines() if l.strip()]
+    in_db = bool(_state["line"]) and _state["line"] in cfg
+    out.append(f"{ok(in_db)} В БД бота (vpn_config): строк {len(cfg_lines)}, JSON-строка {'есть' if in_db else 'ОТСУТСТВУЕТ'}")
+
+    site_has = {}
+    if sub_id:
+        base = str(g.get("API_URL", "https://sn-go.ru/index.php")).rsplit("/", 1)[0]
+        url = f"{base}/{sub_id}"
+        for label, ua in (("как Happ", "Happ/2.0.0"), ("как обычный клиент", "Mozilla/5.0")):
+            try:
+                async with aiohttp.ClientSession() as s:
+                    async with s.get(url, headers={"User-Agent": ua}, timeout=aiohttp.ClientTimeout(total=15)) as r:
+                        raw = await r.read()
+                        status, ctype = r.status, r.headers.get("Content-Type", "?")
+                text = raw.decode("utf-8", "ignore")
+                decoded = text
+                st = text.strip()
+                if st and not st.startswith(("[", "{", "<")):
+                    try:
+                        decoded = base64.b64decode(st + "=" * (-len(st) % 4)).decode("utf-8", "ignore")
+                    except Exception:
+                        pass
+                has = ("wa-bridge-0" in decoded) or (NAME in decoded)
+                site_has[label] = has
+                out.append(f"{ok(has)} Ответ сайта ({label}): HTTP {status}, <code>{ctype.split(';')[0]}</code>, "
+                           f"{len(raw)} байт, JSON {'есть' if has else 'ОТСУТСТВУЕТ'}")
+            except Exception as e:
+                site_has[label] = None
+                out.append(f"⚠️ Сайт ({label}) не ответил: <code>{type(e).__name__}</code>")
+    else:
+        out.append("⚠️ У вас нет токена подписки (github_raw_url) — сайт не проверить.")
+
+    out.append("")
+    if not wrapped or not _state["line"] or not is_enabled():
+        out.append("<b>Вывод:</b> модуль не вставляет конфиг — см. красные пункты выше.")
+    elif not in_db:
+        out.append("<b>Вывод:</b> до БД конфиг не доходит. Нажмите «Подключиться» или /update_servers и проверьте снова; "
+                   "если останется ❌ — пришлите логи [AUTOBYPASS] и [RENEW].")
+    elif any(v is False for v in site_has.values()):
+        out.append("<b>Вывод:</b> в БД бота конфиг есть, а сайт его не отдаёт — отсекает index.php. Пришлите index.php.")
+    elif any(v for v in site_has.values()):
+        out.append("<b>Вывод:</b> сайт JSON отдаёт, но Happ его, вероятно, не читает внутри списка ссылок "
+                   "(JSON должен идти массивом). Пришлите index.php — переделаем выдачу.")
+    else:
+        out.append("<b>Вывод:</b> сайт не ответил, проверить его часть не удалось.")
+    out.append("\n<i>Проверка делает запросы к вашей подписке: в списке ваших устройств может появиться тестовое — его можно удалить.</i>")
+    return "\n".join(out)
 
 
 # ---------------------------------------------------------------- ПОДКЛЮЧЕНИЕ К БОТУ
@@ -185,7 +262,11 @@ def setup(g: dict):
                 # если ни одна панель не ответила (links пуст) — ничего не трогаем,
                 # чтобы renew_* оставлял прежний рабочий конфиг, а не затирал его одной строкой
                 if links and is_enabled() and _state["line"]:
+                    before = len(links)
                     links = _inject(links, g.get("SERVERS", []))
+                    if len(links) > before:
+                        uid = args[0] if args else kwargs.get("user_id", "?")
+                        logging.info(f"[AUTOBYPASS] Вставлен в конфиг пользователя {uid} (ссылок теперь {len(links)})")
                 return links, expiry
             except Exception as e:
                 logging.error(f"[AUTOBYPASS] Ошибка вставки в конфиг: {e}", exc_info=True)
@@ -211,6 +292,9 @@ def setup(g: dict):
                 return
         elif arg == "reload":
             load_config()
+        elif arg == "check":
+            await message.answer(await _check(g, message.from_user.id), parse_mode="HTML")
+            return
         await message.answer(_text(), reply_markup=_kb(), parse_mode="HTML")
 
     @dp.callback_query(F.data.startswith("abp:"))
@@ -219,6 +303,10 @@ def setup(g: dict):
             await callback.answer("❌ Нет прав.", show_alert=True)
             return
         action = callback.data.split(":")[1]
+        if action == "c":
+            await callback.answer("Проверяю…")
+            await callback.message.answer(await _check(g, callback.from_user.id), parse_mode="HTML")
+            return
         if action == "r":
             ok = load_config()
             await callback.answer("✅ JSON перечитан" if ok else "❌ Ошибка чтения JSON", show_alert=not ok)
