@@ -75,6 +75,7 @@ import tg_widgets
 import trial_block
 import ads_tracker
 import domain_manager_block
+import auto_bypass_block
 
 
 
@@ -8935,6 +8936,7 @@ async def main():
     init_db()
     logging.info("Диспетчер: База данных успешно инициализирована таблицами.")
     await premium_emoji.setup(bot, dp, ADMIN_ID)
+    auto_bypass_block.setup(globals())
     tg_widgets.setup(dp, globals())
     trial_block.setup(globals())
     ads_tracker.setup(globals())
