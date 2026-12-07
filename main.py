@@ -1738,6 +1738,46 @@ SERVERS = _ServerList([
         "sni": "yandex.ru",
         "country_flag": "🇷🇺",
         "country_name": "Обход №1"
+    },
+    {
+        "id": "nd_bridge",
+        "paid": True,                     
+        "panel_url": "https://194.85.249.191:37294",
+        "base_path": "/61Ahgtg635jgMRRoK2",
+        "version": "3x-ui",
+        "flow": "",
+        "fp": "chrome",
+        "api_token": "d79KHAujmO8wC722PuqQ5XcC3qzUTXz72RCHJcaK79h4MCeR",
+        "panel_user": "KeZCBumZDN",
+        "panel_password": "tkuxRpqesp",
+        "inbound_id": 2,
+        "my_ip": "84.201.150.20",
+        "link_port": 443,
+        "pbk": "CNUiMKH4CFpNf28bWErJVyPGdF7ajEsSa4iS593iZ2o",
+        "sid": "a5245f",
+        "sni": "vk.ru",
+        "country_flag": "🇳🇱",
+        "country_name": "Обход №2"
+    },
+    {
+        "id": "gr_bridge",
+        "paid": True,                     
+        "panel_url": "https://163.5.97.104:28053",
+        "base_path": "/eO21UOYWjz6Tf5ntDA",
+        "version": "3x-ui",
+        "flow": "",
+        "fp": "chrome",
+        "api_token": "S02Y8YAczxYQxTgQuAzeenxnqOUiCV8cCBkrHkjUov4qBhCp",
+        "panel_user": "Kadin",
+        "panel_password": "5420",
+        "inbound_id": 1,
+        "my_ip": "72.56.243.65",
+        "link_port": 443,
+        "pbk": "5T7_OZSnZhNKT2h8ajJNBQxGXNldJkEjDkK7slrGNgA",
+        "sid": "b9024a",
+        "sni": "rutube.ru",
+        "country_flag": "🇩🇪",
+        "country_name": "Обход №3"
     }
 ])
 
