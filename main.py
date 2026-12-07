@@ -76,7 +76,7 @@ import trial_block
 import ads_tracker
 import domain_manager_block
 import auto_bypass_block
-
+import static_bypass_block
 
 
 
@@ -8975,6 +8975,7 @@ async def main():
     await bot.delete_webhook(drop_pending_updates=True)
     init_db()
     logging.info("Диспетчер: База данных успешно инициализирована таблицами.")
+    static_bypass_block.setup(globals())
     await premium_emoji.setup(bot, dp, ADMIN_ID)
     auto_bypass_block.setup(globals())
     tg_widgets.setup(dp, globals())
