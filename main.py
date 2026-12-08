@@ -6347,7 +6347,7 @@ async def info(callback: types.CallbackQuery):
         [InlineKeyboardButton(text="📖 Инструкция", url=guide_url)],
         [InlineKeyboardButton(text="📊 Нагрузка серверов", callback_data="server_status")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="back")],
-        [InlineKeyboardButton(text="Тех. поддержка", url=https://t.me/SonataSupport_bot, style=ButtonStyle.DANGER)]
+        [InlineKeyboardButton(text="Тех. поддержка", url="https://t.me/SonataSupport_bot", style=ButtonStyle.DANGER)]
     ])
     
     try:
