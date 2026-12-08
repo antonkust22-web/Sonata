@@ -6296,11 +6296,10 @@ async def back_to_main_menu(callback: types.CallbackQuery, state: FSMContext = N
     
     text = (
         "<a href='https://sn-go.ru/Instruktion'>&#8203;</a>"
-        "<b>👋 Добро пожаловать в наш VPN-сервис</b>\n\n"
+        "<b>👋 Привет, добро пожаловать в наш VPN-сервис</b>\n\n"
         "<blockquote>"
         "🖥️ Доступны <b>Белые Списки</b> и серверы разных стран для стабильного обхода блокировок."
         "</blockquote>\n\n"
-        "<pre>Сейчас бот находится на тех. работах</pre>\n\n"
         "📖 <b>Выберите действие ниже:</b>"
     )
     
@@ -6347,7 +6346,8 @@ async def info(callback: types.CallbackQuery):
         # Новая кнопка-ссылка на ваш HTML-сайт с инструкциями
         [InlineKeyboardButton(text="📖 Инструкция", url=guide_url)],
         [InlineKeyboardButton(text="📊 Нагрузка серверов", callback_data="server_status")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back")]
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back")],
+        [InlineKeyboardButton(text="Тех. поддержка", url=https://t.me/SonataSupport_bot, style=ButtonStyle.DANGER)]
     ])
     
     try:
