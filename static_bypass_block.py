@@ -30,7 +30,7 @@ COUNTRY_NAME = "Обход №3"
 # ← ссылка без #названия: название добавится автоматически (флаг + имя)
 STATIC_LINK = (
     "vless://90f5a140-7367-4f02-8c16-bb66e27f9961@ru.sn-go.ru:443"
-    "?encryption=none&security=tls&sni=ru.sn-go.ru&fp=chrome"
+    "?encryption=none&security=tls&sni=ru.sn-go.ru&fp=firefox"
     "&type=xhttp&path=%2Fapi%2Fv1%2Fstream&mode=auto"
 )
 
