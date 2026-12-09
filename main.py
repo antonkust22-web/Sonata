@@ -1742,7 +1742,7 @@ SERVERS = _ServerList([
     {
         "id": "nd_bridge",
         "paid": True,                     
-        "panel_url": "https://194.85.249.191:37294",
+        "panel_url": "https://202.71.13.170:37294",
         "base_path": "/61Ahgtg635jgMRRoK2",
         "version": "3x-ui",
         "flow": "",
