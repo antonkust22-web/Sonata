@@ -1711,7 +1711,7 @@ SERVERS = _ServerList([
         "link_port": 443,
         "pbk": "m8u6fCZZUaKZC95NnCIhVxRTjljkwOiwa8FfXDjfOwI",
         "sid": "4dfa",
-        "sni": "google.com",
+        "sni": "cloudflare.com",
         "xhttp_path": "/stream",
         "xhttp_mode": "auto",
         "xhttp_extra": "%257B%250A%2520%2520%2522mode%2522%2520:%2520%2522auto%2522,%250A%2520%2520%2522xPaddingBytes%2522%2520:%2520%2522100-1000%2522%250A%257D",
