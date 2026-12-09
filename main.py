@@ -1746,7 +1746,7 @@ SERVERS = _ServerList([
         "base_path": "/61Ahgtg635jgMRRoK2",
         "version": "3x-ui",
         "flow": "",
-        "fp": "chrome",
+        "fp": "firefox",
         "api_token": "d79KHAujmO8wC722PuqQ5XcC3qzUTXz72RCHJcaK79h4MCeR",
         "panel_user": "KeZCBumZDN",
         "panel_password": "tkuxRpqesp",
